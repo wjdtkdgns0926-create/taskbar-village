@@ -1,0 +1,17 @@
+{
+  "name": "taskbar-village",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Taskbar Village - desktop overlay technical prototype",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "uiohook-napi": "1.5.5"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}
