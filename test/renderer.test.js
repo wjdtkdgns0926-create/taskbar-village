@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const config = require('../src/config');
+const villageI18n=require('../src/i18n');
 const { createBattle } = require('../src/battle');
 
 function setup(withAtlas=false) {
@@ -25,9 +26,10 @@ function setup(withAtlas=false) {
       drawImage() {}, rotate(angle) { rotations.push(angle); }
     })
   };
-  const document = { hidden: false, getElementById: () => canvas, addEventListener() {} };
+  const document = { hidden: false, documentElement:{},querySelectorAll:()=>[], getElementById: () => canvas, addEventListener() {} };
   const window = { innerWidth: 1000, innerHeight: 300, devicePixelRatio: 1.5, addEventListener() {}, village: {
     onSpawn: (callback) => { handlers.spawn = callback; },
+    onLanguage: (callback) => {handlers.language=callback;},
     onInfoToggle: (callback) => { handlers.info=callback; },
     showInfo: data => info.push(data),
     onClear: (callback) => { handlers.clear = callback; },
@@ -41,13 +43,14 @@ function setup(withAtlas=false) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8'), {
     Image: withAtlas ? class { naturalWidth=1260; } : undefined,
     villageConfig: config,
+    villageI18n,
     createVillageBattle: (c, w) => (battle = createBattle(c, w, () => 0.5)),
     document, window,
     requestAnimationFrame: (callback) => { const id = nextFrame++; waiting.set(id, callback); return id; },
     cancelAnimationFrame: (id) => waiting.delete(id)
   });
   handlers.resume();
-  return { fills, labels, canvas, handlers, waiting, battle, saves, finalSaves, rotations, info, tick(now) {
+  return { fills, labels, canvas, handlers, waiting, battle, saves, finalSaves, rotations, info, document, tick(now) {
     const first = waiting.entries().next().value;
     if (first) { waiting.delete(first[0]); first[1](now); }
   } };
@@ -81,6 +84,27 @@ test('info starts off, publishes only changes and reopens at the current hall ev
   assert.deepEqual(info[3],info[2]);
 });
 
+test('language changes immediately translate live information without resetting actors or saves',()=>{
+  const scene=setup(true);
+  const {battle,handlers,info,document}=scene;
+  handlers.restore({houses:12,materials:22,health:540,deaths:2,layoutSeed:42});
+  handlers.spawn();
+  handlers.pause();
+  handlers.info(true);
+  const before=battle.snapshot(), monster=battle.monsters[0];
+  for(const code of Object.keys(villageI18n.languages)){
+    handlers.language(code);
+    const data=info.at(-1);
+    assert.ok(data.text.includes(villageI18n.t(code,'era4')));
+    assert.ok(data.resources.includes(villageI18n.t(code,'materials')+' 22'));
+    assert.ok(data.resources.includes(villageI18n.t(code,'paused')));
+    assert.equal(document.documentElement.dir,code==='ar'?'rtl':'ltr');
+    assert.equal(document.title,villageI18n.t(code,'title'));
+    assert.equal(battle.monsters[0],monster);
+    assert.deepEqual(battle.snapshot(),before);
+  }
+});
+
 test('preview drag survives updates until close, then resets to hall position',()=>{
   const html=fs.readFileSync(path.join(__dirname,'../src/renderer/preview.html'),'utf8');
   const panel={hidden:true,style:{},offsetWidth:324,offsetHeight:64,
@@ -88,7 +112,7 @@ test('preview drag survives updates until close, then resets to hall position',(
     get offsetTop(){return parseFloat(this.style.top);},
     setPointerCapture(id){this.pointer=id;},hasPointerCapture(id){return this.pointer===id;}};
   const canvas={getBoundingClientRect:()=>({left:0,top:230})};
-  const env={window:{},innerWidth:1440,innerHeight:900,
+  const env={window:{},villageI18n,innerWidth:1440,innerHeight:900,
     document:{getElementById:id=>id==='panel'?panel:id==='village'?canvas:{}}};
   vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],env);
   const update=env.window.village.showInfo;

@@ -7,6 +7,8 @@ const { createInputSignal } = require('./input-signal');
 const { createTownSave } = require('./town-save');
 const { normalizeTown } = require('./town-state');
 const config = require('./config');
+const i18n=require('./i18n');
+const {createLanguageSettings}=require('./language-settings');
 
 let overlay, tray, capture, practice, info;
 let paused = true;
@@ -19,7 +21,17 @@ let saveStore, latestTown, saveTimer, quitTimer;
 let dirty = false, saveFailed = false;
 
 // Keep the storage identity stable so a display name change preserves saves.
-const gameTitle = '타건의 난';
+let language='ko', languageSettings;
+const t=key=>i18n.t(language,key);
+function changeLanguage(code){
+  language=i18n.normalize(code);
+  const saved=languageSettings.save(language);
+  for(const win of [overlay,practice,info]){
+    if(win && !win.isDestroyed()) win.webContents.send('language-change',language);
+  }
+  updateTray();
+  if(!saved) dialog.showErrorBox(t('title'),t('saveFailed'));
+}
 app.setName('taskbar-village');
 app.commandLine.appendSwitch('disable-background-networking');
 
@@ -53,7 +65,7 @@ function acceptTown(event, value) {
 function finishQuit() {
   if (quitConfirmed) return;
   clearTimeout(quitTimer); clearInterval(saveTimer);
-  if (!flushSave()) dialog.showErrorBox(gameTitle, '마을 상태를 저장하지 못했습니다. 이전 저장 파일은 가능한 한 보존했습니다.');
+  if (!flushSave()) dialog.showErrorBox(t('title'), t('saveError'));
   quitConfirmed = true;
   app.quit();
 }
@@ -65,7 +77,7 @@ function quitOnHookError() {
   quitting = true;
   flushSave();
   // Avoid logging native events or printing error details.
-  dialog.showErrorBox(gameTitle, '키 신호 감지를 시작하거나 중지하지 못했습니다. 안전을 위해 프로그램을 종료합니다.');
+  dialog.showErrorBox(t('title'), t('hookError'));
   app.exit(1);
 }
 
@@ -132,8 +144,8 @@ function openPractice() {
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',event=>event.preventDefault());
   win.on('closed',()=>{ practice=null; syncCapture(); });
-  win.loadFile(path.join(__dirname,'renderer','practice.html')).then(()=>{
-    if (!win.isDestroyed()) win.show();
+  win.loadFile(path.join(__dirname,'renderer','practice.html'),{query:{lang:language}}).then(()=>{
+    if (!win.isDestroyed()) {win.webContents.send('language-change',language);win.show();}
   }).catch(()=>{ if(!win.isDestroyed()) win.destroy(); });
 }
 ipcMain.on('practice-input',(event,letter)=>{
@@ -145,7 +157,7 @@ ipcMain.on('practice-input',(event,letter)=>{
 function openInfo() {
   if(info || hidden || quitting) return;
   const win=new BrowserWindow({
-    width:324,height:64,show:false,frame:false,transparent:true,hasShadow:false,
+    width:324,height:84,show:false,frame:false,transparent:true,hasShadow:false,
     alwaysOnTop:true,skipTaskbar:true,resizable:false,movable:true,
     minimizable:false,maximizable:false,fullscreenable:false,
     webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,
@@ -161,8 +173,8 @@ function openInfo() {
     send('info-toggle',false);
     updateTray();
   });
-  win.loadFile(path.join(__dirname,'renderer','info.html')).then(()=>{
-    if(info===win) send('info-toggle',true);
+  win.loadFile(path.join(__dirname,'renderer','info.html'),{query:{lang:language}}).then(()=>{
+    if(info===win) {win.webContents.send('language-change',language);send('info-toggle',true);}
   }).catch(()=>{ if(!win.isDestroyed()) win.destroy(); });
 }
 
@@ -180,16 +192,19 @@ ipcMain.on('info-state',(event,data)=>{
 
 function updateTray() {
   if (!tray || quitting) return;
-  const status = capture?.running ? '키 신호 감지 중' : practice && !paused && !hidden ? '직접 입력 모드' : '감지 중지';
-  tray.setToolTip(`${gameTitle} · ${status}${saveFailed ? ' · 저장 실패' : ''}`);
+  const status = t(capture?.running ? 'running' : practice && !paused && !hidden ? 'practice' : 'stopped');
+  tray.setToolTip(`${t('title')} · ${status}${saveFailed ? ' · '+t('saveFailed') : ''}`);
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: gameTitle+' · '+status, enabled: false },
+    { label: t('title')+' · '+status, enabled: false },
     { type: 'separator' },
-    { label:'마을 정보창',type:'checkbox',checked:!!info,enabled:!hidden,
+    { label:t('language'),submenu:Object.entries(i18n.languages).map(([code,label])=>({
+      label,type:'radio',checked:language===code,click:()=>changeLanguage(code)
+    })) },
+    { label:t('info'),type:'checkbox',checked:!!info,enabled:!hidden,
       click:()=>{ if(info) info.destroy(); else openInfo(); } },
-    { label: practice ? '직접 입력창 보기' : '직접 입력 모드', click: openPractice, enabled: !hidden && !paused },
-    { label: paused ? '다시 시작' : '잠시 멈추기', click: () => { paused = !paused; syncCapture(); } },
-    { label: hidden ? '마을 표시' : '마을 숨기기', click: () => {
+    { label: t(practice ? 'practiceShow' : 'practice'), click: openPractice, enabled: !hidden && !paused },
+    { label: t(paused ? 'resume' : 'pause'), click: () => { paused = !paused; syncCapture(); } },
+    { label: t(hidden ? 'show' : 'hide'), click: () => {
       hidden = !hidden;
       if (hidden) {
         info?.destroy();
@@ -201,11 +216,11 @@ function updateTray() {
         syncCapture();
       }
     } },
-    { label: '마을 처음부터', click: async () => {
+    { label: t('resetMenu'), click: async () => {
       const wasPaused = paused;
       paused = true; syncCapture();
-      const { response } = await dialog.showMessageBox({ type: 'warning', title: '마을 초기화',
-        message: '현재 마을, 재료, 멸망 횟수를 모두 초기화할까요?', buttons: ['초기화', '취소'], defaultId: 1, cancelId: 1, noLink: true });
+      const { response } = await dialog.showMessageBox({ type: 'warning', title: t('resetTitle'),
+        message: t('resetMessage'), buttons: [t('reset'), t('cancel')], defaultId: 1, cancelId: 1, noLink: true });
       if (quitting) return;
       if (response === 0) {
         latestTown = { houses: 0, materials: 0, health: config.villageBaseHealth, deaths: 0, layoutSeed: Math.floor(Math.random() * 2 ** 32) };
@@ -217,11 +232,13 @@ function updateTray() {
       paused = wasPaused; syncCapture();
     } },
     { type: 'separator' },
-    { label: '끝내기', click: () => app.quit() }
+    { label: t('quit'), click: () => app.quit() }
   ]));
 }
 
 async function start() {
+  languageSettings=createLanguageSettings(app.getPath('userData'));
+  language=languageSettings.load('ko');
   // Deny external web requests and navigation. Local HTML/JS/CSS only.
   session.defaultSession.webRequest.onBeforeRequest(
     { urls: ['<all_urls>'] },
@@ -232,10 +249,10 @@ async function start() {
 
   const { response } = await dialog.showMessageBox({
     type: 'info',
-    title: gameTitle+' · 마을에서 왕도까지',
-    message: '다른 앱에서는 무작위 글자를 표시합니다. 트레이의 직접 입력 모드에서는 전용 창에 적은 글자가 괴물에 표시됩니다.',
-    detail: '키를 뗐다는 신호만 사용합니다. 키 코드, 글자, 조합키 정보 및 입력 시각을 읽거나 기록하지 않습니다. 입력 데이터를 외부로 전송하지 않습니다. 트레이 메뉴에서 감지를 중지하거나 게임을 끝낼 수 있습니다. 네이티브 입력 감지 라이브러리는 동의한 뒤에만 시작합니다. 로그인 화면이나 중요한 입력을 할 때는 감지를 멈춰 주세요.',
-    buttons: ['동의하고 시험 시작', '종료'],
+    title: t('title')+' · '+t('consentTitle'),
+    message: t('consentMessage'),
+    detail: t('consentDetail'),
+    buttons: [t('consent'), t('exit')],
     defaultId: 1, cancelId: 1, noLink: true
   });
   if (response !== 0) { app.quit(); return; }
@@ -281,7 +298,7 @@ async function start() {
   overlay.webContents.on('render-process-gone', () => app.quit());
   overlay.on('closed', () => { overlay = null; app.quit(); });
 
-  await overlay.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  await overlay.loadFile(path.join(__dirname, 'renderer', 'index.html'),{query:{lang:language}});
   send('village-restore', latestTown);
   tray = new Tray(makeTrayIcon());
   screen.on('display-metrics-changed', refreshPosition);
@@ -301,7 +318,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.whenReady().then(start).catch(() => {
-    dialog.showErrorBox(gameTitle, '시험판을 시작하지 못했습니다. 설치 및 실행 환경을 확인해 주세요.');
+    dialog.showErrorBox(t('title'),t('startError'));
     app.quit();
   });
 }

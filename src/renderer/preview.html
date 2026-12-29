@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko"><meta charset="utf-8"><title>타건의 난 · 마을 성장 미리보기</title>
+<html lang="ko"><meta charset="utf-8"><title>활자침공 · 마을 성장 미리보기</title>
 <link rel="stylesheet" href="info.css">
 <style>
 #panel{-webkit-app-region:no-drag}
@@ -7,30 +7,41 @@ body{margin:0;background:#27373e;color:#fff5df;font:16px system-ui;text-align:ce
 nav{padding:30px}button{padding:10px 16px;margin:4px;border:0;border-radius:7px;background:#f1ddb5;color:#372b23;cursor:pointer}
 canvas{display:block;width:100%;height:min(300px,100vh);background:linear-gradient(#27373e,#789188);border-bottom:3px solid #19252a}
 </style>
-<nav>마을 미리보기 · 저장과 다른 앱의 키 감지는 꺼져 있습니다<br>
-<button onclick="showPattern(0)">회관 주변</button><button onclick="showPattern(1)">외곽에서 확장</button>
-<button onclick="showPattern(2)">양끝에서 안쪽으로</button><button onclick="showPattern(3)">곳곳에 흩어진 집</button>
-<button onclick="showTown(Math.min(12,currentHouses+1))">집 한 채 더</button>
+<nav><span data-i18n="preview">마을 미리보기 · 저장과 다른 앱의 키 감지는 꺼져 있습니다</span>
+<label><span data-i18n="language">언어 선택</span> <select id="languagePicker" onchange="previewLanguage(this.value)"></select></label><br>
+<button data-i18n="pattern0" onclick="showPattern(0)">회관 주변</button><button data-i18n="pattern1" onclick="showPattern(1)">외곽에서 확장</button>
+<button data-i18n="pattern2" onclick="showPattern(2)">양끝에서 안쪽으로</button><button data-i18n="pattern3" onclick="showPattern(3)">곳곳에 흩어진 집</button>
+<button data-i18n="addHouse" onclick="showTown(Math.min(12,currentHouses+1))">집 한 채 더</button>
 <span id="pattern"></span><br>
 <button id="infoToggle" onclick="toggleInfo()">마을 정보창 켜기</button>
-<button onclick="showTown(0)">시골 마을</button><button onclick="showTown(3)">장터</button>
-<button onclick="showTown(6)">기와 마을</button><button onclick="showTown(9)">도시</button>
-<button onclick="showTown(12)">왕도</button><button onclick="for(let i=0;i<8;i++)demo.spawn()">괴물 출현</button><button onclick="reroll()">배치 바꾸기</button><br>
-<button onclick="showTown(0,60)">첫 집 짓기</button>
-<button onclick="showTown(5,360)">기와집 신축</button>
-<button onclick="showDuel()">건물 공격과 주민 반격</button>
-<button onclick="showRoyalRaid()">장터 습격과 왕의 피신</button>
-<button onclick="showPalaceRaid()">궁궐 방어와 양반 대피</button>
-<button onclick="showTown(3,0,0.001);for(let i=0;i<32;i++) demo.spawn()">폐허와 재건</button>
-<input id="letters" autocomplete="off" placeholder="직접 입력 · 한글/영문" style="padding:10px;border-radius:6px;border:0">
+<button data-i18n="era0" onclick="showTown(0)">시골 마을</button><button data-i18n="era1" onclick="showTown(3)">장터</button>
+<button data-i18n="era2" onclick="showTown(6)">기와 마을</button><button data-i18n="era3" onclick="showTown(9)">도시</button>
+<button data-i18n="era4" onclick="showTown(12)">왕도</button><button data-i18n="spawn" onclick="for(let i=0;i<8;i++)demo.spawn()">괴물 출현</button><button data-i18n="reroll" onclick="reroll()">배치 바꾸기</button><br>
+<button data-i18n="firstHouse" onclick="showTown(0,60)">첫 집 짓기</button>
+<button data-i18n="tileHouse" onclick="showTown(5,360)">기와집 신축</button>
+<button data-i18n="duel" onclick="showDuel()">건물 공격과 주민 반격</button>
+<button data-i18n="royalRaid" onclick="showRoyalRaid()">장터 습격과 왕의 피신</button>
+<button data-i18n="palaceRaid" onclick="showPalaceRaid()">궁궐 방어와 양반 대피</button>
+<button data-i18n="rebuildDemo" onclick="showTown(3,0,0.001);for(let i=0;i<32;i++) demo.spawn()">폐허와 재건</button>
+<input id="letters" autocomplete="off" data-i18n-placeholder="inputPlaceholder" placeholder="글자를 입력해 보세요" style="padding:10px;border-radius:6px;border:0">
 </nav>
 <canvas id="village"></canvas>
 <section class="town-info" id="panel" hidden>
   <div><strong id="summary"></strong><small id="resources"></small></div>
-  <button aria-label="정보창 닫기" onclick="toggleInfo()">×</button>
+  <button data-i18n-aria-label="close" aria-label="정보창 닫기" onclick="toggleInfo()">×</button>
 </section>
+<script src="../i18n.js"></script>
 <script>
 const demo={};
+let previewLocale='ko';
+const pt=key=>villageI18n.t(previewLocale,key);
+function previewLanguage(code){
+  previewLocale=villageI18n.normalize(code);
+  demo.language(previewLocale);
+  document.title=pt('title')+' · '+pt('preview').split(' · ')[0];
+  document.getElementById('infoToggle').textContent=pt(panel.hidden?'infoOn':'infoOff');
+  document.getElementById('pattern').textContent=pt('pattern'+layoutSeed%4);
+}
 let layoutSeed = Math.floor(Math.random()*2**32), currentHouses=12;
 function reroll(){layoutSeed=Math.floor(Math.random()*2**32);showTown(currentHouses)}
 function showPattern(index){
@@ -45,7 +56,7 @@ function placePanel(x,y){
 function toggleInfo(){
   const enable=panel.hidden;
   if(!enable) panel.hidden=true;
-  document.getElementById('infoToggle').textContent=enable?'마을 정보창 끄기':'마을 정보창 켜기';
+  document.getElementById('infoToggle').textContent=pt(enable?'infoOff':'infoOn');
   demo.toggle(enable);
 }
 let grab;
@@ -66,10 +77,10 @@ window.village={save(){},saveFinal(){},onInfoToggle(fn){demo.toggle=fn},showInfo
     placePanel(rect.left+data.x-panel.offsetWidth/2,rect.top+data.y-panel.offsetHeight);
   }
 }};
-for(const key of ['Spawn','Clear','Restore','Pause','Resume','SaveRequest']) window.village['on'+key]=fn=>demo[key.toLowerCase()]=fn;
+for(const key of ['Spawn','Clear','Restore','Pause','Resume','SaveRequest','Language']) window.village['on'+key]=fn=>demo[key.toLowerCase()]=fn;
 function showTown(houses,materials=0,health=300+20*houses){
   currentHouses=houses;
-  document.getElementById('pattern').textContent=['회관 주변','외곽에서 확장','양끝에서 안쪽으로','곳곳에 흩어진 집'][layoutSeed%4];
+  document.getElementById('pattern').textContent=pt('pattern'+layoutSeed%4);
   demo.restore({layoutSeed,houses,materials,health,deaths:0});
   demo.resume();
 }
@@ -103,4 +114,10 @@ function showDuel(){
 window.practice={letter:char=>demo.spawn(char)};
 </script>
 <script src="../config.js"></script><script src="../town-state.js"></script><script src="../battle.js"></script>
-<script src="renderer.js"></script><script src="practice.js"></script><script>showTown(12)</script></html>
+<script src="renderer.js"></script><script src="practice.js"></script><script>
+for(const [code,label] of Object.entries(villageI18n.languages)){
+  const option=document.createElement('option');option.value=code;option.textContent=label;
+  document.getElementById('languagePicker').appendChild(option);
+}
+showTown(12);previewLanguage('ko');
+</script></html>

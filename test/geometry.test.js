@@ -11,7 +11,7 @@ test('information window opens centered above the hall in desktop coordinates',(
   assert.equal(bounds.x+bounds.width/2,area.x+675);
   assert.equal(bounds.y+bounds.height,overlay.y+130);
   const small={x:20,y:35,width:300,height:200};
-  assert.deepEqual(infoBounds(small,small,{x:0,y:15}),{x:20,y:35,width:300,height:64});
+  assert.deepEqual(infoBounds(small,small,{x:0,y:15}),{x:20,y:35,width:300,height:84});
 });
 
 test('overlay bottom meets the top edge of the bottom taskbar', () => {

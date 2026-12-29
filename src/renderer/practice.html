@@ -2,13 +2,16 @@
 <html lang="ko">
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; form-action 'none'">
-<title>글자 괴물 · 직접 입력</title>
+<title>활자침공 · 직접 입력</title>
 <style>
 body{background:#f7ecd8;color:#372d25;font:14px/1.6 'Malgun Gothic',sans-serif;margin:20px}
 input{box-sizing:border-box;width:100%;padding:10px;font-size:18px;border:2px solid #587465;border-radius:6px}
 </style>
-<label for="letters">여기서 입력한 글자가 괴물에 표시됩니다.</label>
-<input id="letters" autofocus autocomplete="off" spellcheck="false" placeholder="한글 또는 영문을 입력해 보세요">
-<p>다른 앱의 키 감지는 중지됩니다. 이 창을 닫으면 무작위 글자 모드로 돌아갑니다.</p>
+<body data-page="practice">
+<label for="letters" data-i18n="inputLabel">여기서 입력한 글자가 괴물에 표시됩니다.</label>
+<input id="letters" autofocus autocomplete="off" spellcheck="false" data-i18n-placeholder="inputPlaceholder" placeholder="글자를 입력해 보세요">
+<p data-i18n="inputHint">다른 앱의 키 감지는 중지됩니다. 이 창을 닫으면 무작위 글자 모드로 돌아갑니다.</p>
+<script src="../i18n.js"></script><script src="localize.js"></script>
 <script src="practice.js"></script>
+</body>
 </html>

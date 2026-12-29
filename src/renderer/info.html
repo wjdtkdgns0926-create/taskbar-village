@@ -1,12 +1,13 @@
 <!doctype html>
 <html lang="ko">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
 <title>마을 정보창</title>
 <link rel="stylesheet" href="info.css">
-<body>
+<body data-page="info">
 <section class="town-info">
   <div><strong id="summary"></strong><small id="resources"></small></div>
-  <button id="dismiss" aria-label="정보창 닫기" title="닫기">×</button>
+  <button id="dismiss" data-i18n-aria-label="close" data-i18n-title="close" aria-label="정보창 닫기" title="닫기">×</button>
 </section>
+<script src="../i18n.js"></script><script src="localize.js"></script>
 </body></html>

@@ -1,6 +1,9 @@
 'use strict';
 
 const config = globalThis.villageConfig;
+const i18n=globalThis.villageI18n;
+let language=i18n.normalize(typeof location!=='undefined'?new URLSearchParams(location.search).get('lang'):'ko');
+const t=(key,params)=>i18n.t(language,key,params);
 const canvas = document.getElementById('village');
 const ctx = canvas.getContext('2d');
 let width = Math.max(1, window.innerWidth), height = window.innerHeight;
@@ -76,7 +79,7 @@ function drawBuilding(x, w, h, center = false) {
   ctx.fillStyle = '#727d69'; ctx.fillRect(x - w / 2 + 7, y + 24, 9, 10);
   if (center) ctx.fillRect(x + w / 2 - 16, y + 24, 9, 10);
 }
-const jobNames = { clear:'철거', build:'신축', upgrade:'기와 개량' };
+const jobNames = { clear:true, build:true, upgrade:true };
 function drawVillage() {
   const s=battle.spacing();
   for (const site of battle.sites) {
@@ -114,18 +117,23 @@ function drawVillage() {
     const y=Math.min(top-8,height-54);
     const besieged=battle.monsters.some(m=>m.target===site.id && m.attacking && m.rival===null);
     if (besieged) {
-      ctx.fillStyle='#892e22';ctx.fillRect(x-22,y-18,44,16);
-      ctx.fillStyle='#fff3d5';ctx.font='bold 11px "Malgun Gothic",sans-serif';
-      ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('공격 중',x,y-10);
+      const label=t('attacked');
+      ctx.font='bold 11px "Malgun Gothic",sans-serif';
+      const labelWidth=Math.max(44,ctx.measureText(label).width+8);
+      ctx.fillStyle='#892e22';ctx.fillRect(x-labelWidth/2,y-18,labelWidth,16);
+      ctx.fillStyle='#fff3d5';
+      ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(label,x,y-10);
     }
     ctx.fillStyle='#292824';ctx.fillRect(x-bar/2-1,y-1,bar+2,6);
     ctx.fillStyle=besieged || ratio<0.3?'#e06951':ratio<0.65?'#edb454':'#8ac599';
     ctx.fillRect(x-bar/2,y,bar*ratio,4);
     if(site.work) {
       ctx.fillStyle='#ffcd71';ctx.fillRect(x-bar/2,y+6,bar*p,3);
-      ctx.fillStyle='#312a20';ctx.fillRect(x-40,y-20,80,17);
       ctx.font='11px "Malgun Gothic",sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
-      ctx.fillStyle='#ffdd91';ctx.fillText(jobNames[site.work]+' '+Math.floor(p*100)+'%',x,y-11);
+      const label=t(site.work)+' '+Math.floor(p*100)+'%';
+      const labelWidth=Math.max(80,ctx.measureText(label).width+8);
+      ctx.fillStyle='#312a20';ctx.fillRect(x-labelWidth/2,y-20,labelWidth,17);
+      ctx.fillStyle='#ffdd91';ctx.fillText(label,x,y-11);
     }
   }
 }
@@ -358,12 +366,12 @@ let infoEnabled=false, lastInfo=null;
 function updateInfo() {
   if(!infoEnabled) return;
   const town = battle.town;
-  const text = battle.phase==='ruin' ? '폐허 · 주민 귀환까지 '+Math.ceil(battle.phaseRemaining)+'초' :
-    battle.phase==='rebuilding' ? '마을 재건 중' :
-    battle.era()+' · 집 '+town.houses+'/'+config.maxHouses+' · 주민 '+battle.residents.length+' · 괴물 '+battle.monsters.length;
+  const text = battle.phase==='ruin' ? t('ruinCountdown',{n:Math.ceil(battle.phaseRemaining)}) :
+    battle.phase==='rebuilding' ? t('rebuilding') :
+    t('era'+battle.level())+' · '+t('houses')+' '+town.houses+'/'+config.maxHouses+' · '+t('residents')+' '+battle.residents.length+' · '+t('monsters')+' '+battle.monsters.length;
   const cost = battle.nextCost();
   const ruins = battle.sites.filter(s=>!s.hp && s.work!=='build').length;
-  const resources = '재료 '+town.materials+(cost===null?'':'/'+cost)+' · 폐허 '+ruins+' · 멸망 '+town.deaths+(active?'':' · 정지');
+  const resources = t('materials')+' '+town.materials+(cost===null?'':'/'+cost)+' · '+t('ruins')+' '+ruins+' · '+t('deaths')+' '+town.deaths+(active?'':' · '+t('paused'));
   if(lastInfo?.text===text && lastInfo.resources===resources) return;
   const level=battle.level(), clip=clips[level===4?6:level>=2?5:4];
   const roof=Math.min(78+level*11,battle.spacing()*1.92*clip[3]/clip[2]);
@@ -426,6 +434,14 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) haltAnimation();
   else resize();
 });
+function setLanguage(code){
+  language=i18n.normalize(code);
+  i18n.apply(document,language);
+  document.title=t('title');
+  lastInfo=null;
+  draw();
+}
+window.village.onLanguage(setLanguage);
 window.village.onInfoToggle(enabled=>{
   infoEnabled=enabled;
   lastInfo=null;
@@ -438,3 +454,4 @@ window.village.onResume(resume);
 window.village.onRestore((state) => { haltAnimation(); battle.restore(state); published = battle.snapshot(); draw(); schedule(); });
 window.village.onSaveRequest(() => window.village.saveFinal(battle.snapshot()));
 resize();
+setLanguage(language);

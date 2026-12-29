@@ -13,7 +13,7 @@ function overlayBounds({ bounds, workArea }) {
 }
 
 function infoBounds(overlay, area, anchor) {
-  const width=Math.min(324,area.width), height=Math.min(64,area.height);
+  const width=Math.min(324,area.width), height=Math.min(84,area.height);
   const x=Math.round(overlay.x+anchor.x-width/2);
   const y=Math.round(overlay.y+anchor.y-height);
   return {
