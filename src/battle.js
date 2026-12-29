@@ -4,13 +4,15 @@
 
   function createBattle(config, initialWidth, random = Math.random) {
     let width = Math.max(1, initialWidth), nextId = 1, idleSeconds = 0;
-    let phase = 'alive', phaseRemaining = 0;
+    let phase = 'alive', phaseRemaining = 0, unlimitedRaid = false;
     const residents = [], monsters = [], corpses = [], sites = [], impacts = [];
     const town = {};
     const market = config.maxHouses+1, school = market+1;
     const siteAt = id => sites.find(s => s.id === id);
     const homes = () => sites.filter(s => s.id > 0 && s.id <= config.maxHouses);
     const standing = () => sites.filter(s => s.hp > 0);
+    const ruinHealth = s => s.ruinHp ?? config.buildingHP[s.kind]*config.ruinHealthRatio;
+    const siegeable = s => !!s && (s.hp>0 || (phase==='rebuilding' && ruinHealth(s)>0));
     const level = () => Math.floor(town.houses / config.housesPerLevel);
     const era = () => ['시골 마을','장터 마을','기와 마을','도시','왕도'][level()];
     const nextCost = () => homes().length >= config.maxHouses ? null : config.houseBaseCost + config.houseCostStep * homes().length;
@@ -22,7 +24,7 @@
     const choose = items => items[Math.floor(random()*items.length)];
     const snapshot = () => ({
       version:2, layoutSeed:town.layoutSeed, materials:town.materials, deaths:town.deaths,
-      phase, remaining:phaseRemaining, sites:sites.map(({id,kind,hp,work,progress})=>({id,kind,hp,work,progress}))
+      phase, remaining:phaseRemaining, sites:sites.map(({id,kind,hp,work,progress,ruinHp})=>({id,kind,hp,work,progress,...(ruinHp===undefined?{}:{ruinHp})}))
     });
 
     // Signed distances from the hall. Plan all lots before construction so
@@ -355,7 +357,7 @@
     }
     function clearActors() {
       monsters.length=0; corpses.length=0; residents.length=0; impacts.length=0;
-      nextId=1; idleSeconds=0;
+      nextId=1; idleSeconds=0; unlimitedRaid=false;
     }
     function restore(value) {
       const data = state.normalizeTown(config,value) || state.freshTown(config);
@@ -401,10 +403,14 @@
       for (const corpse of corpses) corpse.x = onGround(corpse.x * ratio, config.monsterSize);
     }
     function spawn(letter) {
-      if (phase !== 'alive') return null;
+      if (phase === 'ruin') return null;
       idleSeconds = 0;
+      // Keep a capital siege unlimited even when its first houses fall.
+      if (!monsters.length) unlimitedRaid = false;
+      if (town.houses >= config.maxHouses) unlimitedRaid = true;
       const health = config.monsterBaseHealth + config.monsterHealthPerLevel * level();
-      if (monsters.length >= config.maxMonsters) {
+      const limit=config.maxMonsters+config.monsterLimitPerLevel*level();
+      if (!unlimitedRaid && monsters.length >= limit) {
         const target = monsters.reduce((a, b) => a.hp <= b.hp ? a : b);
         target.hp += health; target.maxHp += health;
         return target;
@@ -458,11 +464,21 @@
       if(crossed(config.monsterHitAt)) {
         impacts.push({x:m.x+m.direction*16,dir:m.direction,age:0,kind:defender?'claw':'siege',site:site.id});
         if(!defender) {
-          site.hp=Math.max(0,site.hp-config.monsterDamagePerSecond*config.attackCycle);
-          if(site.hp<1e-7) {
-            site.hp=0; site.work=''; site.progress=0;
-            town.houses=homes().filter(s=>s.hp).length;
-            m.attacking=false;
+          const damage=config.monsterDamagePerSecond*config.attackCycle;
+          if(site.hp>0) {
+            site.hp=Math.max(0,site.hp-damage);
+            if(site.hp<1e-7) {
+              site.hp=0; site.work=''; site.progress=0;
+              town.houses=homes().filter(s=>s.hp).length;
+              m.attacking=false;
+            }
+          } else if(phase==='rebuilding') {
+            site.ruinHp=Math.max(0,ruinHealth(site)-damage);
+            if(site.ruinHp<1e-7) {
+              site.ruinHp=0; site.work=''; site.progress=0;
+              sites.splice(sites.indexOf(site),1);
+              m.attacking=false;
+            }
           }
         }
       }
@@ -474,10 +490,10 @@
       m.swing=end%config.attackCycle;
     }
     function raid(dt, opponents) {
-      const targets=standing();
+      const targets=sites.filter(siegeable);
       const load=new Map();
       for(const m of monsters) {
-        if(siteAt(m.target)?.hp) load.set(m.target,(load.get(m.target)||0)+1);
+        if(siegeable(siteAt(m.target))) load.set(m.target,(load.get(m.target)||0)+1);
       }
       for(const m of monsters) {
         m.moving=false;
@@ -486,11 +502,12 @@
           continue;
         }
         let target=siteAt(m.target);
-        if(!target?.hp) {
+        if(!siegeable(target)) {
           // Prefer nearby buildings, but divert attackers away from crowded ones.
           const score=s=>Math.abs(siteX(s.id)-m.x)+(load.get(s.id)||0)*spacing()*2.5;
-          for(const s of targets) if(s.hp && (!target?.hp || score(s)<score(target))) target=s;
-          if(!target?.hp) break;
+          for(const s of targets) if(siegeable(s) && (!siegeable(target) || score(s)<score(target))) target=s;
+          if(!siegeable(target)) continue;
+          m.attacking=false; m.swing=0; m.rival=null;
           m.target=target.id;
           load.set(m.target,(load.get(m.target)||0)+1);
         }
@@ -512,7 +529,7 @@
           m.attacking=false; m.rival=null; m.swing=0;
         }
       }
-      if(!standing().length) destroyTown();
+      if(phase==='rebuilding' ? !sites.length : !standing().length) destroyTown();
     }
     function planWork() {
       if(sites.some(s=>s.work)) return;
@@ -521,7 +538,11 @@
         if(phase==='rebuilding' || idleSeconds>=config.recoveryDelay) ruined.work='clear';
         return;
       }
-      if(phase==='rebuilding') { phase='alive'; idleSeconds=0; return; }
+      if(phase==='rebuilding') {
+        if(monsters.length) return;
+        if(!siteAt(0)) return addSite(0,'hall','build');
+        phase='alive'; idleSeconds=0; return;
+      }
       if(monsters.length>=config.buildMonsterLimit) return;
       if(level()>=1 && !siteAt(market)) return addSite(market,'market','build');
       if(level()>=2 && !siteAt(school)) return addSite(school,'school','build');
@@ -549,6 +570,7 @@
       if(s.work==='clear') { s.work='build'; return; }
       if(s.work==='upgrade') s.kind='tile';
       s.hp=config.buildingHP[s.kind];
+      delete s.ruinHp;
       s.work='';
       town.houses=homes().filter(h=>h.hp).length;
       if(residents.length<config.residentCount+town.houses) addResident(x);
@@ -623,11 +645,11 @@
       if(monsters.length) { raid(dt,opponents); if(phase==='ruin') return; }
       for(const resident of residents) {
         resident.attacking=false; resident.moving=false;
-        if(resident===builder) { resident.trip=null; workAt(resident,site,dt); continue; }
+        if(resident===builder && site.work && siteAt(site.id)===site) { resident.trip=null; workAt(resident,site,dt); continue; }
         if(routine(resident,dt,defenders.get(resident))) continue;
         if(resident.carrying) {
           const depot=siteAt(0)?.hp?siteAt(0):standing()[0];
-          const x=siteX(depot.id);
+          const x=depot?siteX(depot.id):center();
           move(resident,x,config.residentSpeed,dt,config.collectRange);
           if(Math.abs(resident.x-x)<=config.collectRange+0.01) {
             town.materials=Math.min(Number.MAX_SAFE_INTEGER,town.materials+resident.carrying);
@@ -673,7 +695,7 @@
     }
     reset();
     return {town,residents,monsters,corpses,sites,impacts,siteX,spawn,step,reset,restore,snapshot,resize,isBusy,
-      level,era,center,houseX,spacing,tiled,nextCost,get phase(){return phase;},get phaseRemaining(){return phaseRemaining;}};
+      level,era,center,houseX,spacing,tiled,nextCost,ruinHealth,get phase(){return phase;},get phaseRemaining(){return phaseRemaining;}};
   }
   if(typeof module!=='undefined' && module.exports) module.exports={createBattle};
   else globalThis.createVillageBattle=createBattle;

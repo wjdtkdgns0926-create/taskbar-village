@@ -3,12 +3,14 @@
 const path = require('node:path');
 const { app, BrowserWindow, dialog, Menu, Tray, nativeImage, screen, session, powerMonitor, ipcMain } = require('electron');
 const { overlayBounds, infoBounds } = require('./geometry');
-const { createInputSignal } = require('./input-signal');
 const { createTownSave } = require('./town-save');
 const { normalizeTown } = require('./town-state');
 const config = require('./config');
 const i18n=require('./i18n');
 const {createLanguageSettings}=require('./language-settings');
+const {createStartupSettings,createConsentSettings}=require('./startup-settings');
+const {releaseChannel}=require('./release-channel');
+const {createRawInputSignal}=require('./raw-input-signal');
 
 let overlay, tray, capture, practice, info;
 let paused = true;
@@ -22,6 +24,7 @@ let dirty = false, saveFailed = false;
 
 // Keep the storage identity stable so a display name change preserves saves.
 let language='ko', languageSettings;
+let startupSettings;
 const t=key=>i18n.t(language,key);
 function changeLanguage(code){
   language=i18n.normalize(code);
@@ -33,6 +36,7 @@ function changeLanguage(code){
   if(!saved) dialog.showErrorBox(t('title'),t('saveFailed'));
 }
 app.setName('taskbar-village');
+app.setAppUserModelId('GlyphInvasion');
 app.commandLine.appendSwitch('disable-background-networking');
 
 function send(channel, ...args) {
@@ -192,6 +196,8 @@ ipcMain.on('info-state',(event,data)=>{
 
 function updateTray() {
   if (!tray || quitting) return;
+  let startupEnabled=false;
+  try {startupEnabled=!!startupSettings?.load();} catch { /* Registry access can be unavailable. */ }
   const status = t(capture?.running ? 'running' : practice && !paused && !hidden ? 'practice' : 'stopped');
   tray.setToolTip(`${t('title')} · ${status}${saveFailed ? ' · '+t('saveFailed') : ''}`);
   tray.setContextMenu(Menu.buildFromTemplate([
@@ -200,6 +206,11 @@ function updateTray() {
     { label:t('language'),submenu:Object.entries(i18n.languages).map(([code,label])=>({
       label,type:'radio',checked:language===code,click:()=>changeLanguage(code)
     })) },
+    ...(startupSettings?.available?[{label:t('startup'),type:'checkbox',checked:startupEnabled,click:item=>{
+      try {if(!startupSettings.set(item.checked)) throw new Error('startup setting');}
+      catch {dialog.showErrorBox(t('title'),t('startupError'));}
+      updateTray();
+    }}]:[]),
     { label:t('info'),type:'checkbox',checked:!!info,enabled:!hidden,
       click:()=>{ if(info) info.destroy(); else openInfo(); } },
     { label: t(practice ? 'practiceShow' : 'practice'), click: openPractice, enabled: !hidden && !paused },
@@ -237,6 +248,9 @@ function updateTray() {
 }
 
 async function start() {
+  const channel=releaseChannel(app.getAppPath());
+  startupSettings=createStartupSettings(app,process.execPath,process.platform,channel);
+  const consentSettings=createConsentSettings(app.getPath('userData'),channel);
   languageSettings=createLanguageSettings(app.getPath('userData'));
   language=languageSettings.load('ko');
   // Deny external web requests and navigation. Local HTML/JS/CSS only.
@@ -247,15 +261,21 @@ async function start() {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
 
+  if(!app.isPackaged || !consentSettings.load()) {
   const { response } = await dialog.showMessageBox({
     type: 'info',
     title: t('title')+' · '+t('consentTitle'),
     message: t('consentMessage'),
-    detail: t('consentDetail'),
+    detail: t('consentDetail')+(app.isPackaged?'\n\n'+t('rememberConsent'):''),
     buttons: [t('consent'), t('exit')],
     defaultId: 1, cancelId: 1, noLink: true
   });
-  if (response !== 0) { app.quit(); return; }
+  if (response !== 0) {
+    if(startupSettings.available) {try {startupSettings.set(false);} catch { /* no input capture */ }}
+    app.quit(); return;
+  }
+  if(app.isPackaged && !consentSettings.save()) dialog.showErrorBox(t('title'),t('saveFailed'));
+  }
 
   saveStore = createTownSave(app.getPath('userData'));
   latestTown = saveStore.load();
@@ -263,9 +283,14 @@ async function start() {
   dirty = true;
   saveTimer = setInterval(flushSave, config.saveIntervalMs);
 
-  // The native module is loaded only after explicit consent.
-  const { uIOhook } = require('uiohook-napi');
-  capture = createInputSignal(uIOhook, () => send('spawn'));
+  // No input adapter is loaded or started before explicit consent.
+  if(channel==='steam' || channel==='stove') {
+    capture=createRawInputSignal(path.join(process.resourcesPath,'input','GlyphInputSignal.exe'),()=>send('spawn'),quitOnHookError);
+  } else {
+    const { createInputSignal } = require('./input-signal');
+    const { uIOhook } = require('uiohook-napi');
+    capture=createInputSignal(uIOhook,()=>send('spawn'));
+  }
 
   overlay = new BrowserWindow({
     ...overlayBounds(screen.getPrimaryDisplay()),
@@ -301,6 +326,7 @@ async function start() {
   await overlay.loadFile(path.join(__dirname, 'renderer', 'index.html'),{query:{lang:language}});
   send('village-restore', latestTown);
   tray = new Tray(makeTrayIcon());
+  tray.on('right-click',updateTray);
   screen.on('display-metrics-changed', refreshPosition);
   screen.on('display-added', refreshPosition);
   screen.on('display-removed', refreshPosition);

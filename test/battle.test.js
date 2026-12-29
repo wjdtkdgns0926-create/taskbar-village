@@ -99,6 +99,62 @@ test('the 60 monster limit transfers excess spawn health instead of dropping it'
   assert.ok(battle.monsters.every((monster) => monster.hp === monster.maxHp));
 });
 
+test('each input spawns exactly one monster at every civilization level',()=>{
+  for(const roll of [0.25,0.75]){
+    const b=createBattle(config,1920,()=>roll);
+    for(const houses of [0,3,6,9,12]){
+      b.restore({houses,materials:0,health:300+20*houses,deaths:0,layoutSeed:42});
+      const monster=b.spawn('字');
+      assert.equal(b.monsters.length,1);
+      assert.equal(monster.glyph,'字');
+      assert.equal(monster.hp,config.monsterBaseHealth+config.monsterHealthPerLevel*b.level());
+    }
+  }
+});
+
+test('capital has no monster cap and every arrival creates a distinct monster',()=>{
+  const b=createBattle(config,1920,()=>0.5);
+  b.restore({houses:12,materials:0,health:540,deaths:0,layoutSeed:42});
+  for(let i=0;i<1000;i++) b.spawn('字');
+  assert.equal(b.monsters.length,1000);
+  assert.equal(new Set(b.monsters.map(m=>m.id)).size,1000);
+  assert.ok(b.monsters.every(m=>m.hp===11 && m.maxHp===11 && m.glyph==='字'));
+  advance(b,3);
+  assert.ok(b.monsters.length>120);
+  b.restore({houses:0,materials:0,health:0,deaths:1,layoutSeed:42});
+  assert.equal(b.spawn(),null);
+});
+
+test('the simultaneous monster limit still increases across the first four growth stages',()=>{
+  const b=createBattle(config,1920,()=>0.5);
+  for(const [houses,limit] of [[0,60],[3,75],[6,90],[9,105]]){
+    b.restore({houses,materials:0,health:300+20*houses,deaths:0,layoutSeed:42});
+    for(let i=0;i<limit+10;i++){
+      b.spawn();
+      assert.equal(b.monsters.length,Math.min(i+1,limit));
+    }
+  }
+});
+
+test('capital siege remains unlimited after a house falls, then the lower cap returns after the raid',()=>{
+  const b=createBattle(config,1920,()=>0.5);
+  b.restore({houses:12,materials:0,health:540,deaths:0,layoutSeed:42});
+  for(let i=0;i<130;i++) b.spawn();
+  const house=b.sites.find(s=>s.id>0 && s.id<=12);
+  house.hp=config.monsterDamagePerSecond/2;
+  Object.assign(b.monsters[0],{target:house.id,fall:config.fallSeconds,x:b.siteX(house.id)+config.siegeRange});
+  b.residents.length=0;
+  advance(b,0.5);
+  assert.equal(house.hp,0);
+  assert.equal(b.level(),3);
+  const count=b.monsters.length;
+  b.spawn();
+  assert.equal(b.monsters.length,count+1);
+  b.monsters.length=0;
+  for(let i=0;i<150;i++) b.spawn();
+  assert.equal(b.monsters.length,105);
+});
+
 test('corpse limit merges excess remains without losing materials; reset restores residents', () => {
   const battle = createBattle({ ...config, maxCorpses: 4 }, 100, () => 0.5);
   for (let i = 0; i < 8; i++) battle.spawn();

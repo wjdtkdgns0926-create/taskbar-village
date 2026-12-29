@@ -115,6 +115,71 @@ test('destroyed hall alone does not end play, total collapse retains every plot 
   assert.equal(b.residents.length,5);
 });
 
+test('rebuilding accepts input immediately and siege damage to rubble survives a reload',()=>{
+  const b=createBattle(config,1600,()=>0.5);
+  b.restore({houses:2,materials:0,health:340,deaths:0,layoutSeed:42});
+  const saved=b.snapshot();
+  b.restore({...saved,phase:'ruin',remaining:config.ruinSeconds,sites:saved.sites.map(s=>({...s,hp:0}))});
+  assert.equal(b.spawn(),null);
+  advance(b,config.ruinSeconds+0.1);
+  assert.equal(b.phase,'rebuilding');
+  const ruin=b.sites[1];
+  b.residents.length=0;
+  const m=b.spawn('A');
+  assert.equal(m.glyph,'A');
+  assert.equal(b.monsters.length,1);
+  Object.assign(m,{x:b.siteX(ruin.id)+config.siegeRange,target:ruin.id,fall:config.fallSeconds});
+  const hp=b.ruinHealth(ruin);
+  advance(b,0.4);
+  assert.equal(b.phase,'rebuilding');
+  assert.ok(ruin.ruinHp<hp && ruin.ruinHp>0);
+  const damaged=b.snapshot();
+  b.restore(damaged);
+  assert.deepEqual(b.snapshot(),damaged);
+});
+
+test('destroying a reconstruction project removes its plot record and does not automatically rebuild it',()=>{
+  const b=createBattle(config,1600,()=>0.5);
+  b.restore({houses:2,materials:0,health:340,deaths:1,layoutSeed:42});
+  const saved=b.snapshot();
+  const id=saved.sites[1].id;
+  b.restore({...saved,phase:'rebuilding',sites:saved.sites.map(s=>s.id===id?{...s,hp:0,work:'build',progress:0.5,ruinHp:0.01}:s)});
+  b.residents.length=0;
+  Object.assign(b.spawn(),{x:b.siteX(id)+config.siegeRange,target:id,fall:config.fallSeconds});
+  advance(b,0.4);
+  assert.ok(!b.sites.some(s=>s.id===id));
+  assert.equal(b.phase,'rebuilding');
+  const remaining=b.snapshot();
+  b.restore(remaining);
+  advance(b,20);
+  assert.equal(b.phase,'alive');
+  assert.ok(!b.sites.some(s=>s.id===id));
+  assert.equal(b.town.houses,1);
+  assert.equal(b.nextCost(),120);
+});
+
+test('erasing every ruin triggers a second collapse and restart from a single new hall',()=>{
+  const b=createBattle(config,1600,()=>0.5);
+  b.restore({houses:1,materials:0,health:320,deaths:1,layoutSeed:42});
+  const saved=b.snapshot();
+  b.restore({...saved,phase:'rebuilding',sites:saved.sites.map(s=>({...s,hp:0,ruinHp:0.01}))});
+  b.residents.length=0;
+  for(const site of b.sites) Object.assign(b.spawn(),{x:b.siteX(site.id)+config.siegeRange,target:site.id,fall:config.fallSeconds});
+  advance(b,0.4);
+  assert.equal(b.sites.length,0);
+  assert.equal(b.phase,'ruin');
+  assert.equal(b.town.deaths,2);
+  const empty=b.snapshot();
+  b.restore(empty);
+  assert.deepEqual(b.snapshot(),empty);
+  advance(b,config.ruinSeconds+15);
+  assert.equal(b.phase,'alive');
+  assert.equal(b.sites.length,1);
+  assert.equal(b.sites[0].id,0);
+  assert.equal(b.sites[0].hp,config.buildingHP.hall);
+  assert.equal(b.town.houses,0);
+});
+
 test('sixth home is tiled and previous straw roofs require a separate upgrade event',()=>{
   const b=createBattle(config,1000);
   b.restore({houses:5,materials:360,health:400,deaths:0});

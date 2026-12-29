@@ -68,6 +68,11 @@
     ["royalRaid","장터 습격과 왕의 피신","Market raid and royal retreat","集市遇袭与国王避难","市集遇襲與國王避難","市場襲撃と王の避難","Налёт на рынок и укрытие короля","غارة السوق واحتماء الملك","Attaque du marché et retrait du roi"],
     ["palaceRaid","궁궐 방어와 양반 대피","Palace defense and noble evacuation","宫殿防御与贵族撤离","宮殿防禦與貴族撤離","宮殿防衛と両班の避難","Оборона дворца и эвакуация знати","دفاع القصر وإجلاء النبلاء","Défense du palais et évacuation des nobles"],
     ["rebuildDemo","폐허와 재건","Ruins and rebuilding","废墟与重建","廢墟與重建","廃墟と再建","Руины и восстановление","الأطلال وإعادة البناء","Ruines et reconstruction"]];
+  rows.push(
+    ['startup','Windows 시작 시 실행','Run at Windows sign-in','Windows 登录时启动','Windows 登入時啟動','Windows ログイン時に起動','Запускать при входе в Windows','التشغيل عند تسجيل الدخول إلى Windows','Lancer à la connexion Windows'],
+    ['startupError','자동 실행 설정을 변경하지 못했습니다. Windows 시작 앱 설정을 확인해 주세요.','Could not change automatic startup. Check Windows startup app settings.','无法更改自动启动设置。请检查 Windows 启动应用设置。','無法變更自動啟動設定。請檢查 Windows 啟動應用程式設定。','自動起動設定を変更できませんでした。Windows のスタートアップ設定を確認してください。','Не удалось изменить автозапуск. Проверьте настройки автозагрузки Windows.','تعذر تغيير التشغيل التلقائي. تحقق من إعدادات تطبيقات بدء التشغيل في Windows.','Impossible de modifier le démarrage automatique. Vérifiez les paramètres de démarrage de Windows.'],
+    ['rememberConsent','동의하면 이 기기에서 다음 실행부터 입력 감지가 자동으로 시작됩니다. 트레이 메뉴에서 중지하거나 종료할 수 있습니다.','Your consent is remembered on this device, and detection starts automatically on future launches. Pause or quit from the tray.','同意后，此设备下次运行时将自动开始检测。可从托盘菜单暂停或退出。','同意後，此裝置下次執行時將自動開始偵測。可從系統匣暫停或結束。','同意すると、この端末で次回以降の起動時に検知を自動開始します。トレイから停止または終了できます。','Согласие сохраняется на этом устройстве; при следующих запусках обнаружение начнётся автоматически. Приостановите его или выйдите через меню в трее.','يُحفظ موافقتك على هذا الجهاز ويبدأ الكشف تلقائيًا عند التشغيل لاحقًا. يمكنك الإيقاف المؤقت أو الخروج من قائمة علبة النظام.','Votre consentement est mémorisé sur cet appareil ; la détection démarrera automatiquement aux prochains lancements. Vous pouvez la suspendre ou quitter depuis la zone de notification.']
+  );
   const translations=Object.fromEntries(codes.map((code,i)=>[code,Object.freeze(Object.fromEntries(rows.map(row=>[row[0],row[i+1]])))]));
   function normalize(code) {
     if(Object.hasOwn(languages,code)) return code;

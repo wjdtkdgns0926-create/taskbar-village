@@ -6,7 +6,9 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test"
+    "test": "node --test",
+    "dist:win": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/make-installer.ps1",
+    "dist:stores": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/make-store-builds.ps1"
   },
   "dependencies": {
     "uiohook-napi": "1.5.5"

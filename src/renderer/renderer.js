@@ -88,12 +88,15 @@ function drawVillage() {
     const w=s*(hall?1.92:0.96), h=hall?78+battle.level()*11:72;
     const top=height-Math.min(h,w*clips[icon][3]/clips[icon][2]);
     const p=site.progress;
+    const recovering=battle.phase==='rebuilding' && !site.hp;
+    const ruinRatio=recovering?battle.ruinHealth(site)/(config.buildingHP[site.kind]*config.ruinHealthRatio):1;
+    const besieged=battle.monsters.some(m=>m.target===site.id && m.attacking && m.rival===null);
     if (!site.hp && site.work!=='build') {
-      const fraction=site.work==='clear'?1-p:1;
+      const fraction=(site.work==='clear'?1-p:1)*(0.35+0.65*ruinRatio);
       if(atlas?.naturalWidth) sprite(7,x,height,h*0.78*fraction,site.id%2?-1:1,w*fraction);
       ctx.fillStyle='#544136';
-      for(let j=0;j<6;j++) ctx.fillRect(x+(j-3)*w/7,height-4-(j%3)*2,7,4+(j%3)*2);
-      if(!site.work) continue;
+      for(let j=0;j<Math.ceil(6*fraction);j++) ctx.fillRect(x+(j-3)*w/7,height-4-(j%3)*2,7,4+(j%3)*2);
+      if(!site.work && !besieged) continue;
     } else if (site.work!=='build') {
       const hit=battle.impacts.find(i=>i.kind==='siege' && i.site===site.id);
       const shake=hit ? hit.dir*2*Math.cos(hit.age*48)*(1-hit.age/0.24) : 0;
@@ -113,16 +116,16 @@ function drawVillage() {
       }
     }
     const bar=Math.min(65,w*0.84);
-    const ratio=site.hp/config.buildingHP[site.kind];
+    const ratio=recovering?ruinRatio:site.hp/config.buildingHP[site.kind];
     const y=Math.min(top-8,height-54);
-    const besieged=battle.monsters.some(m=>m.target===site.id && m.attacking && m.rival===null);
     if (besieged) {
       const label=t('attacked');
       ctx.font='bold 11px "Malgun Gothic",sans-serif';
       const labelWidth=Math.max(44,ctx.measureText(label).width+8);
-      ctx.fillStyle='#892e22';ctx.fillRect(x-labelWidth/2,y-18,labelWidth,16);
+      const labelY=y-(site.work?38:18);
+      ctx.fillStyle='#892e22';ctx.fillRect(x-labelWidth/2,labelY,labelWidth,16);
       ctx.fillStyle='#fff3d5';
-      ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(label,x,y-10);
+      ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(label,x,labelY+8);
     }
     ctx.fillStyle='#292824';ctx.fillRect(x-bar/2-1,y-1,bar+2,6);
     ctx.fillStyle=besieged || ratio<0.3?'#e06951':ratio<0.65?'#edb454':'#8ac599';

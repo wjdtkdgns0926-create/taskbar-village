@@ -4,6 +4,7 @@
     overlayHeight: 300, // device-independent pixels (DIP)
     autoHideMargin: 2,
     maxMonsters: 60,
+    monsterLimitPerLevel: 15,
     maxCorpses: 60,
     monsterSize: 36,
     monsterBaseHealth: 3,
@@ -24,6 +25,7 @@
     villageBaseHealth: 300,
     villageHealthPerHouse: 20,
     buildingHP: Object.freeze({ hall: 300, straw: 45, tile: 85, market: 55, school: 65 }),
+    ruinHealthRatio: 0.1,
     monsterDamagePerSecond: 0.05,
     attackCycle: 1,
     monsterHitAt: 0.34,

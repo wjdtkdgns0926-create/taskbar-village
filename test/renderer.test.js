@@ -84,6 +84,35 @@ test('info starts off, publishes only changes and reopens at the current hall ev
   assert.deepEqual(info[3],info[2]);
 });
 
+test('renderer input signals spawn one monster at every stage for random and direct input',()=>{
+  const scene=setup(true);
+  for(const houses of [0,3,6,9,12]){
+    scene.handlers.restore({houses,materials:0,health:300+20*houses,deaths:0,layoutSeed:42});
+    scene.handlers.resume();
+    scene.handlers.spawn();
+    assert.equal(scene.battle.monsters.length,1);
+    scene.handlers.spawn('字');
+    assert.equal(scene.battle.monsters.length,2);
+    assert.equal(scene.battle.monsters[1].glyph,'字');
+    scene.handlers.pause();
+    scene.handlers.spawn('字');
+    assert.equal(scene.battle.monsters.length,2);
+  }
+});
+
+test('renderer accepts typing during reconstruction before the hall is standing',()=>{
+  const scene=setup(true);
+  const saved=scene.battle.snapshot();
+  scene.handlers.restore({...saved,phase:'rebuilding',sites:saved.sites.map(s=>({...s,hp:0,work:'clear',progress:0.1}))});
+  scene.handlers.resume();
+  scene.handlers.spawn('A');
+  assert.equal(scene.battle.monsters.length,1);
+  scene.tick(0);
+  scene.tick(34);
+  assert.equal(scene.battle.phase,'rebuilding');
+  assert.ok(scene.labels.includes('A'));
+});
+
 test('language changes immediately translate live information without resetting actors or saves',()=>{
   const scene=setup(true);
   const {battle,handlers,info,document}=scene;
