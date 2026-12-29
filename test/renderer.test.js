@@ -9,7 +9,7 @@ const config = require('../src/config');
 const { createBattle } = require('../src/battle');
 
 function setup(withAtlas=false) {
-  const fills = [], labels = [], saves = [], finalSaves = [];
+  const fills = [], labels = [], saves = [], finalSaves = [], info=[];
   const rotations=[];
   const handlers = {};
   const waiting = new Map();
@@ -28,6 +28,8 @@ function setup(withAtlas=false) {
   const document = { hidden: false, getElementById: () => canvas, addEventListener() {} };
   const window = { innerWidth: 1000, innerHeight: 300, devicePixelRatio: 1.5, addEventListener() {}, village: {
     onSpawn: (callback) => { handlers.spawn = callback; },
+    onInfoToggle: (callback) => { handlers.info=callback; },
+    showInfo: data => info.push(data),
     onClear: (callback) => { handlers.clear = callback; },
     onPause: (callback) => { handlers.pause = callback; },
     onResume: (callback) => { handlers.resume = callback; },
@@ -45,11 +47,64 @@ function setup(withAtlas=false) {
     cancelAnimationFrame: (id) => waiting.delete(id)
   });
   handlers.resume();
-  return { fills, labels, canvas, handlers, waiting, battle, saves, finalSaves, rotations, tick(now) {
+  return { fills, labels, canvas, handlers, waiting, battle, saves, finalSaves, rotations, info, tick(now) {
     const first = waiting.entries().next().value;
     if (first) { waiting.delete(first[0]); first[1](now); }
   } };
 }
+
+test('info starts off, publishes only changes and reopens at the current hall even when paused',()=>{
+  const scene=setup(true);
+  const {info,handlers,battle}=scene;
+  scene.tick(0);
+  scene.tick(100);
+  assert.equal(info.length,0);
+  assert.ok(!scene.labels.some(s=>String(s).includes('재료')));
+  handlers.info(true);
+  assert.equal(info[0].x,battle.center());
+  assert.match(info[0].text,/시골 마을/);
+  scene.tick(200);
+  assert.equal(info.length,1);
+  handlers.spawn();
+  scene.tick(300);
+  assert.match(info[1].text,/괴물 1/);
+  handlers.info(false);
+  handlers.pause();
+  handlers.restore({houses:12,health:540,materials:22,deaths:0,layoutSeed:42});
+  assert.equal(info.length,2);
+  handlers.info(true);
+  assert.equal(info[2].x,battle.center());
+  assert.ok(info[2].y<info[0].y);
+  assert.match(info[2].resources,/재료 22.*정지/);
+  handlers.info(false);
+  handlers.info(true);
+  assert.deepEqual(info[3],info[2]);
+});
+
+test('preview drag survives updates until close, then resets to hall position',()=>{
+  const html=fs.readFileSync(path.join(__dirname,'../src/renderer/preview.html'),'utf8');
+  const panel={hidden:true,style:{},offsetWidth:324,offsetHeight:64,
+    get offsetLeft(){return parseFloat(this.style.left);},
+    get offsetTop(){return parseFloat(this.style.top);},
+    setPointerCapture(id){this.pointer=id;},hasPointerCapture(id){return this.pointer===id;}};
+  const canvas={getBoundingClientRect:()=>({left:0,top:230})};
+  const env={window:{},innerWidth:1440,innerHeight:900,
+    document:{getElementById:id=>id==='panel'?panel:id==='village'?canvas:{}}};
+  vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],env);
+  const update=env.window.village.showInfo;
+  env.window.village.onInfoToggle(on=>{if(on) update({x:700,y:130});});
+  env.toggleInfo();
+  assert.equal(panel.offsetLeft,538);
+  assert.equal(panel.offsetTop,296);
+  panel.onpointerdown({target:{closest:()=>null},pointerId:1,button:0,clientX:548,clientY:306});
+  panel.onpointermove({pointerId:1,clientX:60,clientY:80});
+  update({x:700,y:130,text:'왕도'});
+  assert.deepEqual(panel.style,{left:'50px',top:'70px'});
+  env.toggleInfo();
+  assert.equal(panel.hidden,true);
+  env.toggleInfo();
+  assert.deepEqual(panel.style,{left:'538px',top:'296px'});
+});
 
 test('palanquin is drawn on both journeys and hidden inside the palace',()=>{
   const scene=setup(true);

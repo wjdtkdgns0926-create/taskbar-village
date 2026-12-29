@@ -2,13 +2,13 @@
 
 const path = require('node:path');
 const { app, BrowserWindow, dialog, Menu, Tray, nativeImage, screen, session, powerMonitor, ipcMain } = require('electron');
-const { overlayBounds } = require('./geometry');
+const { overlayBounds, infoBounds } = require('./geometry');
 const { createInputSignal } = require('./input-signal');
 const { createTownSave } = require('./town-save');
 const { normalizeTown } = require('./town-state');
 const config = require('./config');
 
-let overlay, tray, capture, practice;
+let overlay, tray, capture, practice, info;
 let paused = true;
 let hidden = false;
 let locked = false;
@@ -18,6 +18,8 @@ let quitConfirmed = false;
 let saveStore, latestTown, saveTimer, quitTimer;
 let dirty = false, saveFailed = false;
 
+// Keep the storage identity stable so a display name change preserves saves.
+const gameTitle = '타건의 난';
 app.setName('taskbar-village');
 app.commandLine.appendSwitch('disable-background-networking');
 
@@ -51,7 +53,7 @@ function acceptTown(event, value) {
 function finishQuit() {
   if (quitConfirmed) return;
   clearTimeout(quitTimer); clearInterval(saveTimer);
-  if (!flushSave()) dialog.showErrorBox('taskbar-village', '마을 상태를 저장하지 못했습니다. 이전 저장 파일은 가능한 한 보존했습니다.');
+  if (!flushSave()) dialog.showErrorBox(gameTitle, '마을 상태를 저장하지 못했습니다. 이전 저장 파일은 가능한 한 보존했습니다.');
   quitConfirmed = true;
   app.quit();
 }
@@ -63,7 +65,7 @@ function quitOnHookError() {
   quitting = true;
   flushSave();
   // Avoid logging native events or printing error details.
-  dialog.showErrorBox('taskbar-village', '키 신호 감지를 시작하거나 중지하지 못했습니다. 안전을 위해 프로그램을 종료합니다.');
+  dialog.showErrorBox(gameTitle, '키 신호 감지를 시작하거나 중지하지 못했습니다. 안전을 위해 프로그램을 종료합니다.');
   app.exit(1);
 }
 
@@ -91,20 +93,31 @@ function refreshPosition() {
 }
 
 function makeTrayIcon() {
-  // A temporary geometric test icon, not a final art asset (BGRA pixels).
-  const width = 16;
-  const pixels = Buffer.alloc(width * width * 4);
-  for (let y = 0; y < width; y++) {
-    for (let x = 0; x < width; x++) {
-      const roof = y >= 2 && y <= 7 && Math.abs(x - 7.5) <= y - 1;
-      const wall = y >= 7 && y <= 13 && x >= 3 && x <= 12;
-      if (!roof && !wall) continue;
-      const offset = (y * width + x) * 4;
-      const color = roof ? [53, 130, 220, 255] : [80, 170, 125, 255];
-      pixels.set(color, offset);
-    }
-  }
-  return nativeImage.createFromBitmap(pixels, { width, height: width });
+  // Curved tile eaves over a goblin keycap. Keep the eyes legible at 16 DIP.
+  const rows = [
+    '.......gg.......',
+    '......grrg......',
+    '....gggggggg....',
+    '...gkttttttkg...',
+    'g.gkththhthtkg.g',
+    'ggttttttttttttgg',
+    '.kggggggggggggk.',
+    '..rkkkkkkkkkkr..',
+    '..rkokkkkkkokr..',
+    '..rkowgkkgwokr..',
+    '..rkkooggookkr..',
+    '..rkkkkkkkkkkr..',
+    '..rkkggggggkkr..',
+    '..gkkkkkkkkkkg..',
+    '...grrrrrrrrg...',
+    '....gggggggg....'
+  ];
+  const colors = {g:0xffd07b,r:0xc44b32,k:0x182331,t:0x286467,h:0x75bbad,o:0xff8425,w:0xfff5be};
+  const pixels = Buffer.alloc(16*16*4);
+  rows.forEach((row,y)=>[...row].forEach((key,x)=>{
+    if(key!=='.') pixels.writeUInt32LE(0xff000000+colors[key],4*(y*16+x));
+  }));
+  return nativeImage.createFromBitmap(pixels, {width:16,height:16});
 }
 
 function openPractice() {
@@ -129,18 +142,57 @@ ipcMain.on('practice-input',(event,letter)=>{
   if (typeof letter==='string' && /^[^\s\p{C}]$/u.test(letter)) send('practice-letter',letter);
 });
 
+function openInfo() {
+  if(info || hidden || quitting) return;
+  const win=new BrowserWindow({
+    width:324,height:64,show:false,frame:false,transparent:true,hasShadow:false,
+    alwaysOnTop:true,skipTaskbar:true,resizable:false,movable:true,
+    minimizable:false,maximizable:false,fullscreenable:false,
+    webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,
+      preload:path.join(__dirname,'info-preload.js')}
+  });
+  info=win;
+  updateTray();
+  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  win.webContents.on('will-navigate',event=>event.preventDefault());
+  win.on('closed',()=>{
+    if(info!==win) return;
+    info=null;
+    send('info-toggle',false);
+    updateTray();
+  });
+  win.loadFile(path.join(__dirname,'renderer','info.html')).then(()=>{
+    if(info===win) send('info-toggle',true);
+  }).catch(()=>{ if(!win.isDestroyed()) win.destroy(); });
+}
+
+ipcMain.on('info-state',(event,data)=>{
+  if(!info || hidden || quitting || event.sender!==overlay?.webContents ||
+      !Number.isFinite(data?.x) || !Number.isFinite(data.y) ||
+      typeof data.text!=='string' || typeof data.resources!=='string') return;
+  info.webContents.send('info-content',data.text,data.resources);
+  // Only the first update positions the window. Later updates respect native dragging.
+  if(!info.isVisible()){
+    info.setBounds(infoBounds(overlay.getBounds(),screen.getPrimaryDisplay().workArea,data));
+    info.showInactive();
+  }
+});
+
 function updateTray() {
   if (!tray || quitting) return;
   const status = capture?.running ? '키 신호 감지 중' : practice && !paused && !hidden ? '직접 입력 모드' : '감지 중지';
-  tray.setToolTip(`taskbar-village · ${status}${saveFailed ? ' · 저장 실패' : ''}`);
+  tray.setToolTip(`${gameTitle} · ${status}${saveFailed ? ' · 저장 실패' : ''}`);
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: status, enabled: false },
+    { label: gameTitle+' · '+status, enabled: false },
     { type: 'separator' },
+    { label:'마을 정보창',type:'checkbox',checked:!!info,enabled:!hidden,
+      click:()=>{ if(info) info.destroy(); else openInfo(); } },
     { label: practice ? '직접 입력창 보기' : '직접 입력 모드', click: openPractice, enabled: !hidden && !paused },
     { label: paused ? '다시 시작' : '잠시 멈추기', click: () => { paused = !paused; syncCapture(); } },
     { label: hidden ? '마을 표시' : '마을 숨기기', click: () => {
       hidden = !hidden;
       if (hidden) {
+        info?.destroy();
         syncCapture();
         overlay.hide();
       } else {
@@ -159,6 +211,7 @@ function updateTray() {
         latestTown = { houses: 0, materials: 0, health: config.villageBaseHealth, deaths: 0, layoutSeed: Math.floor(Math.random() * 2 ** 32) };
         dirty = true;
         flushSave();
+        info?.destroy();
         send('village-restore', latestTown);
       }
       paused = wasPaused; syncCapture();
@@ -179,7 +232,7 @@ async function start() {
 
   const { response } = await dialog.showMessageBox({
     type: 'info',
-    title: 'taskbar-village · 마을에서 왕도까지',
+    title: gameTitle+' · 마을에서 왕도까지',
     message: '다른 앱에서는 무작위 글자를 표시합니다. 트레이의 직접 입력 모드에서는 전용 창에 적은 글자가 괴물에 표시됩니다.',
     detail: '키를 뗐다는 신호만 사용합니다. 키 코드, 글자, 조합키 정보 및 입력 시각을 읽거나 기록하지 않습니다. 입력 데이터를 외부로 전송하지 않습니다. 트레이 메뉴에서 감지를 중지하거나 게임을 끝낼 수 있습니다. 네이티브 입력 감지 라이브러리는 동의한 뒤에만 시작합니다. 로그인 화면이나 중요한 입력을 할 때는 감지를 멈춰 주세요.',
     buttons: ['동의하고 시험 시작', '종료'],
@@ -248,7 +301,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.whenReady().then(start).catch(() => {
-    dialog.showErrorBox('taskbar-village', '시험판을 시작하지 못했습니다. 설치 및 실행 환경을 확인해 주세요.');
+    dialog.showErrorBox(gameTitle, '시험판을 시작하지 못했습니다. 설치 및 실행 환경을 확인해 주세요.');
     app.quit();
   });
 }

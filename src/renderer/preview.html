@@ -1,6 +1,8 @@
 <!doctype html>
-<html lang="ko"><meta charset="utf-8"><title>마을 성장 미리보기</title>
+<html lang="ko"><meta charset="utf-8"><title>타건의 난 · 마을 성장 미리보기</title>
+<link rel="stylesheet" href="info.css">
 <style>
+#panel{-webkit-app-region:no-drag}
 body{margin:0;background:#27373e;color:#fff5df;font:16px system-ui;text-align:center}
 nav{padding:30px}button{padding:10px 16px;margin:4px;border:0;border-radius:7px;background:#f1ddb5;color:#372b23;cursor:pointer}
 canvas{display:block;width:100%;height:min(300px,100vh);background:linear-gradient(#27373e,#789188);border-bottom:3px solid #19252a}
@@ -10,6 +12,7 @@ canvas{display:block;width:100%;height:min(300px,100vh);background:linear-gradie
 <button onclick="showPattern(2)">양끝에서 안쪽으로</button><button onclick="showPattern(3)">곳곳에 흩어진 집</button>
 <button onclick="showTown(Math.min(12,currentHouses+1))">집 한 채 더</button>
 <span id="pattern"></span><br>
+<button id="infoToggle" onclick="toggleInfo()">마을 정보창 켜기</button>
 <button onclick="showTown(0)">시골 마을</button><button onclick="showTown(3)">장터</button>
 <button onclick="showTown(6)">기와 마을</button><button onclick="showTown(9)">도시</button>
 <button onclick="showTown(12)">왕도</button><button onclick="for(let i=0;i<8;i++)demo.spawn()">괴물 출현</button><button onclick="reroll()">배치 바꾸기</button><br>
@@ -22,6 +25,10 @@ canvas{display:block;width:100%;height:min(300px,100vh);background:linear-gradie
 <input id="letters" autocomplete="off" placeholder="직접 입력 · 한글/영문" style="padding:10px;border-radius:6px;border:0">
 </nav>
 <canvas id="village"></canvas>
+<section class="town-info" id="panel" hidden>
+  <div><strong id="summary"></strong><small id="resources"></small></div>
+  <button aria-label="정보창 닫기" onclick="toggleInfo()">×</button>
+</section>
 <script>
 const demo={};
 let layoutSeed = Math.floor(Math.random()*2**32), currentHouses=12;
@@ -30,7 +37,35 @@ function showPattern(index){
   layoutSeed=Math.floor(Math.random()*2**30)*4+index;
   showTown(3);
 }
-window.village={save(){},saveFinal(){}};
+const panel=document.getElementById('panel');
+function placePanel(x,y){
+  panel.style.left=Math.max(0,Math.min(innerWidth-panel.offsetWidth,x))+'px';
+  panel.style.top=Math.max(0,Math.min(innerHeight-panel.offsetHeight,y))+'px';
+}
+function toggleInfo(){
+  const enable=panel.hidden;
+  if(!enable) panel.hidden=true;
+  document.getElementById('infoToggle').textContent=enable?'마을 정보창 끄기':'마을 정보창 켜기';
+  demo.toggle(enable);
+}
+let grab;
+panel.onpointerdown=e=>{
+  if(e.button!==0 || e.target.closest('button')) return;
+  grab={x:e.clientX-panel.offsetLeft,y:e.clientY-panel.offsetTop};
+  panel.setPointerCapture(e.pointerId);
+};
+panel.onpointermove=e=>{
+  if(panel.hasPointerCapture(e.pointerId)) placePanel(e.clientX-grab.x,e.clientY-grab.y);
+};
+window.village={save(){},saveFinal(){},onInfoToggle(fn){demo.toggle=fn},showInfo(data){
+  document.getElementById('summary').textContent=data.text;
+  document.getElementById('resources').textContent=data.resources;
+  if(panel.hidden){
+    panel.hidden=false;
+    const rect=document.getElementById('village').getBoundingClientRect();
+    placePanel(rect.left+data.x-panel.offsetWidth/2,rect.top+data.y-panel.offsetHeight);
+  }
+}};
 for(const key of ['Spawn','Clear','Restore','Pause','Resume','SaveRequest']) window.village['on'+key]=fn=>demo[key.toLowerCase()]=fn;
 function showTown(houses,materials=0,health=300+20*houses){
   currentHouses=houses;

@@ -354,7 +354,9 @@ function drawImpact({x,dir,age,kind}) {
   }
   ctx.restore();
 }
-function drawStatus() {
+let infoEnabled=false, lastInfo=null;
+function updateInfo() {
+  if(!infoEnabled) return;
   const town = battle.town;
   const text = battle.phase==='ruin' ? '폐허 · 주민 귀환까지 '+Math.ceil(battle.phaseRemaining)+'초' :
     battle.phase==='rebuilding' ? '마을 재건 중' :
@@ -362,16 +364,11 @@ function drawStatus() {
   const cost = battle.nextCost();
   const ruins = battle.sites.filter(s=>!s.hp && s.work!=='build').length;
   const resources = '재료 '+town.materials+(cost===null?'':'/'+cost)+' · 폐허 '+ruins+' · 멸망 '+town.deaths+(active?'':' · 정지');
-  ctx.font = '12px "Malgun Gothic", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const panelWidth = Math.min(width, Math.ceil(Math.max(ctx.measureText(text).width, ctx.measureText(resources).width)) + 24);
-  const panelX = Math.max(0, Math.min(width-panelWidth,battle.center()-panelWidth/2)), panelY = Math.max(0, height - 205);
-  ctx.fillStyle = 'rgba(29, 36, 34, 0.80)';
-  ctx.fillRect(panelX, panelY, panelWidth, 43);
-  ctx.fillStyle = '#f5f2e6';
-  ctx.fillText(text, panelX + panelWidth/2, panelY + 11, Math.max(1, panelWidth - 8));
-  ctx.fillText(resources, panelX + panelWidth/2, panelY + 26, Math.max(1, panelWidth - 8));
+  if(lastInfo?.text===text && lastInfo.resources===resources) return;
+  const level=battle.level(), clip=clips[level===4?6:level>=2?5:4];
+  const roof=Math.min(78+level*11,battle.spacing()*1.92*clip[3]/clip[2]);
+  lastInfo={text,resources,x:battle.center(),y:height-Math.max(roof+8,54)-28};
+  window.village.showInfo(lastInfo);
 }
 function draw() {
   ctx.clearRect(0, 0, width, height);
@@ -385,7 +382,7 @@ function draw() {
   for (const resident of battle.residents) if(resident.attacking) drawResident(resident);
   for (const resident of battle.residents) if(resident.ride) drawPalanquin(resident);
   for (const impact of battle.impacts) drawImpact(impact);
-  drawStatus();
+  updateInfo();
 }
 function resize() {
   width = Math.max(1, window.innerWidth);
@@ -428,6 +425,11 @@ window.addEventListener('resize', resize);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) haltAnimation();
   else resize();
+});
+window.village.onInfoToggle(enabled=>{
+  infoEnabled=enabled;
+  lastInfo=null;
+  updateInfo();
 });
 window.village.onSpawn(spawn);
 window.village.onClear(clear);
