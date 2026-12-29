@@ -1,9 +1,12 @@
 'use strict';
 
 const path = require('node:path');
-const { app, BrowserWindow, dialog, Menu, Tray, nativeImage, screen, session, powerMonitor } = require('electron');
+const { app, BrowserWindow, dialog, Menu, Tray, nativeImage, screen, session, powerMonitor, ipcMain } = require('electron');
 const { overlayBounds } = require('./geometry');
 const { createInputSignal } = require('./input-signal');
+const { createTownSave } = require('./town-save');
+const { normalizeTown } = require('./town-state');
+const config = require('./config');
 
 let overlay, tray, capture;
 let paused = true;
@@ -11,19 +14,54 @@ let hidden = false;
 let locked = false;
 let suspended = false;
 let quitting = false;
+let quitConfirmed = false;
+let saveStore, latestTown, saveTimer, quitTimer;
+let dirty = false, saveFailed = false;
 
 app.setName('taskbar-village');
 app.commandLine.appendSwitch('disable-background-networking');
 
-function send(channel) {
+function send(channel, ...args) {
   if (overlay && !overlay.isDestroyed() && !overlay.webContents.isDestroyed()) {
     // In particular, 'spawn' carries no arguments.
-    overlay.webContents.send(channel);
+    overlay.webContents.send(channel, ...args);
   }
 }
 
+function flushSave() {
+  if (!saveStore || !latestTown || !dirty) return !saveFailed;
+  const success = saveStore.write(latestTown);
+  if (success) dirty = false;
+  const changed = saveFailed !== !success;
+  saveFailed = !success;
+  if (changed) updateTray();
+  return success;
+}
+
+function acceptTown(event, value) {
+  if (!overlay || overlay.isDestroyed() || event.sender !== overlay.webContents || !event.senderFrame) return false;
+  const mainFrame = overlay.webContents.mainFrame;
+  if (event.senderFrame.routingId !== mainFrame.routingId || event.senderFrame.processId !== mainFrame.processId) return false;
+  const next = normalizeTown(config, value);
+  if (!next) return false;
+  if (JSON.stringify(next) !== JSON.stringify(latestTown)) { latestTown = next; dirty = true; }
+  return true;
+}
+
+function finishQuit() {
+  if (quitConfirmed) return;
+  clearTimeout(quitTimer); clearInterval(saveTimer);
+  if (!flushSave()) dialog.showErrorBox('taskbar-village', '마을 상태를 저장하지 못했습니다. 이전 저장 파일은 가능한 한 보존했습니다.');
+  quitConfirmed = true;
+  app.quit();
+}
+
+ipcMain.on('village-state', (event, value) => { acceptTown(event, value); });
+ipcMain.on('village-final-state', (event, value) => { if (quitting && acceptTown(event, value)) finishQuit(); });
+
 function quitOnHookError() {
   quitting = true;
+  flushSave();
   // Avoid logging native events or printing error details.
   dialog.showErrorBox('taskbar-village', '키 신호 감지를 시작하거나 중지하지 못했습니다. 안전을 위해 프로그램을 종료합니다.');
   app.exit(1);
@@ -34,9 +72,10 @@ function syncCapture() {
   try {
     if (paused || hidden || locked || suspended) {
       capture.stop();
-      send('clear');
+      send('battle-pause');
     } else {
       capture.start();
+      send('battle-resume');
     }
   } catch {
     quitOnHookError();
@@ -69,7 +108,7 @@ function makeTrayIcon() {
 
 function updateTray() {
   if (!tray || quitting) return;
-  tray.setToolTip(`taskbar-village · ${capture?.running ? '키 신호 감지 중' : '감지 중지'}`);
+  tray.setToolTip(`taskbar-village · ${capture?.running ? '키 신호 감지 중' : '감지 중지'}${saveFailed ? ' · 저장 실패' : ''}`);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: capture?.running ? '키 신호 감지 중' : '키 신호 감지 중지', enabled: false },
     { type: 'separator' },
@@ -85,7 +124,15 @@ function updateTray() {
         syncCapture();
       }
     } },
-    { label: '시험 블록 초기화', click: () => send('clear') },
+    { label: '마을 처음부터', click: async () => {
+      const wasPaused = paused;
+      paused = true; syncCapture();
+      const { response } = await dialog.showMessageBox({ type: 'warning', title: '마을 초기화',
+        message: '현재 마을, 재료, 멸망 횟수를 모두 초기화할까요?', buttons: ['초기화', '취소'], defaultId: 1, cancelId: 1, noLink: true });
+      if (quitting) return;
+      if (response === 0) send('clear');
+      paused = wasPaused; syncCapture();
+    } },
     { type: 'separator' },
     { label: '끝내기', click: () => app.quit() }
   ]));
@@ -102,13 +149,18 @@ async function start() {
 
   const { response } = await dialog.showMessageBox({
     type: 'info',
-    title: 'taskbar-village · 1단계 기술 시험',
-    message: '다른 프로그램에서 키를 뗄 때, 마을에 시험 블록을 떨어뜨립니다.',
+    title: 'taskbar-village · 마을에서 왕도까지',
+    message: '다른 프로그램에서 키를 뗄 때, 무작위 글자 괴물이 나타납니다.',
     detail: '키를 뗐다는 신호만 사용합니다. 키 코드, 글자, 조합키 정보 및 입력 시각을 읽거나 기록하지 않습니다. 입력 데이터를 외부로 전송하지 않습니다. 트레이 메뉴에서 감지를 중지하거나 게임을 끝낼 수 있습니다. 네이티브 입력 감지 라이브러리는 동의한 뒤에만 시작합니다. 로그인 화면이나 중요한 입력을 할 때는 감지를 멈춰 주세요.',
     buttons: ['동의하고 시험 시작', '종료'],
     defaultId: 1, cancelId: 1, noLink: true
   });
   if (response !== 0) { app.quit(); return; }
+
+  saveStore = createTownSave(app.getPath('userData'));
+  latestTown = saveStore.load();
+  dirty = true;
+  saveTimer = setInterval(flushSave, config.saveIntervalMs);
 
   // The native module is loaded only after explicit consent.
   const { uIOhook } = require('uiohook-napi');
@@ -146,6 +198,7 @@ async function start() {
   overlay.on('closed', () => { overlay = null; app.quit(); });
 
   await overlay.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  send('village-restore', latestTown);
   tray = new Tray(makeTrayIcon());
   screen.on('display-metrics-changed', refreshPosition);
   screen.on('display-added', refreshPosition);
@@ -168,8 +221,15 @@ if (!app.requestSingleInstanceLock()) {
     app.quit();
   });
 }
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  if (quitConfirmed) return;
+  event.preventDefault();
+  if (quitting) return;
   quitting = true;
-  try { capture?.stop(); } catch { app.exit(1); }
+  try { capture?.stop(); } catch { finishQuit(); return; }
+  if (!overlay || overlay.isDestroyed() || overlay.webContents.isDestroyed() || overlay.webContents.isCrashed()) { finishQuit(); return; }
+  send('battle-pause');
+  send('village-save-request');
+  quitTimer = setTimeout(finishQuit, 1500);
 });
 app.on('window-all-closed', () => app.quit());

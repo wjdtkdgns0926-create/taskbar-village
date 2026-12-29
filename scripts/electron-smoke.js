@@ -1,0 +1,76 @@
+'use strict';
+
+// This diagnostic never loads the global input hook. It drives only the same
+// empty IPC signals that the normal app delivers to the isolated renderer.
+const { app, BrowserWindow, session, ipcMain } = require('electron');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { setTimeout: delay } = require('node:timers/promises');
+const fs = require('node:fs');
+const os = require('node:os');
+
+const resultPath = process.argv[2];
+const tempProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'taskbar-village-smoke-'));
+app.setPath('userData', tempProfile);
+app.commandLine.appendSwitch('disable-background-networking');
+
+async function run() {
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['<all_urls>'] },
+    (details, callback) => callback({ cancel: !details.url.startsWith('file:') }));
+  const window = new BrowserWindow({ width: 640, height: 300, show: false, frame: false, transparent: true,
+    webPreferences: { offscreen: true, backgroundThrottling: false, contextIsolation: true,
+      nodeIntegration: false, sandbox: true, preload: path.join(__dirname, '../src/preload.js') } });
+  const wc = window.webContents;
+  await window.loadFile(path.join(__dirname, '../src/renderer/index.html'));
+  const state = () => wc.executeJavaScript(`({ residents: battle.residents.length, monsters: battle.monsters.length,
+    corpses: battle.corpses.length, materials: battle.town.materials, houses: battle.town.houses, fall: battle.monsters[0]?.fall ?? null, active,
+    nodeExposed: typeof require !== 'undefined', floorAlpha: ctx.getImageData(0, canvas.height - 1, 1, 1).data[3] })`);
+  let current = await state();
+  assert.equal(current.residents, 3);
+  assert.equal(current.nodeExposed, false);
+  assert.ok(current.floorAlpha > 0);
+  wc.send('battle-resume');
+  wc.send('spawn');
+  await delay(220);
+  wc.send('battle-pause');
+  await delay(100);
+  current = await state();
+  assert.equal(current.monsters, 1);
+  assert.equal(current.active, false);
+  const frozenFall = current.fall;
+  wc.send('spawn');
+  await delay(150);
+  current = await state();
+  assert.equal(current.monsters, 1);
+  assert.equal(current.fall, frozenFall);
+  wc.send('battle-resume');
+  for (let i = 0; i < 50; i++) {
+    await delay(180);
+    current = await state();
+    if (current.materials === 1) break;
+  }
+  assert.equal(current.monsters, 0);
+  assert.equal(current.materials, 1);
+  wc.send('village-restore', { houses: 3, materials: 23, health: 360, deaths: 2 });
+  await delay(100);
+  current = await state();
+  assert.equal(current.houses, 3);
+  assert.equal(current.residents, 6);
+  const finalState = new Promise((resolve) => ipcMain.once('village-final-state', (_event, value) => resolve(value)));
+  wc.send('village-save-request');
+  assert.deepEqual(await finalState, { houses: 3, materials: 23, health: 360, deaths: 2 });
+  wc.send('clear');
+  await delay(100);
+  current = await state();
+  assert.equal(current.residents, 3);
+  assert.equal(current.corpses, 0);
+  window.destroy();
+  return 'PASS: real isolated Electron renderer, Canvas floor, spawn, pause/resume, combat, material collection, town restore/final save and reset (no global input hook loaded).';
+}
+
+function finish(message, status) {
+  if (resultPath) fs.writeFileSync(resultPath, message, 'utf8');
+  app.exit(status);
+}
+app.whenReady().then(run).then((result) => finish(result, 0), (error) => finish(`FAIL: ${error.message}`, 1));
+setTimeout(() => finish('FAIL: timeout', 1), 16000).unref();

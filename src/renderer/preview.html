@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><title>마을 성장 미리보기</title>
+<style>
+body{margin:0;background:#27373e;color:#fff5df;font:16px system-ui;text-align:center}
+nav{padding:30px}button{padding:10px 16px;margin:4px;border:0;border-radius:7px;background:#f1ddb5;color:#372b23;cursor:pointer}
+canvas{display:block;width:100%;height:min(300px,100vh);background:linear-gradient(#27373e,#789188);border-bottom:3px solid #19252a}
+</style>
+<nav>저장과 키 감지 없이 미리보기<br>
+<button onclick="showTown(0)">시골 마을</button><button onclick="showTown(3)">장터</button>
+<button onclick="showTown(6)">기와 마을</button><button onclick="showTown(9)">도시</button>
+<button onclick="showTown(12)">왕도</button><button onclick="for(let i=0;i<8;i++)demo.spawn()">괴물 출현</button></nav>
+<canvas id="village"></canvas>
+<script>
+const demo={};
+window.village={save(){},saveFinal(){}};
+for(const key of ['Spawn','Clear','Restore','Pause','Resume','SaveRequest']) window.village['on'+key]=fn=>demo[key.toLowerCase()]=fn;
+function showTown(houses){demo.restore({houses,materials:0,health:300+20*houses,deaths:0});demo.resume()}
+</script>
+<script src="../config.js"></script><script src="../town-state.js"></script><script src="../battle.js"></script>
+<script src="renderer.js"></script><script>showTown(12)</script></html>

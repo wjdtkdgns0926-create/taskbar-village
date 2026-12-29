@@ -3,13 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>taskbar-village</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="../config.js"></script>
+  <script defer src="../town-state.js"></script>
+  <script defer src="../battle.js"></script>
   <script defer src="renderer.js"></script>
 </head>
 <body>
-  <canvas id="village" aria-label="작업 표시줄 지면과 낙하 블록 기술 시험"></canvas>
+  <canvas id="village" aria-label="작업 표시줄 지면 위의 주민과 글자 괴물 전투"></canvas>
 </body>
 </html>
