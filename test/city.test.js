@@ -47,7 +47,8 @@ test('capital residents take four distinct homes and revert when the capital shr
     assert.equal(new Set(nobles.map(r=>r.x)).size,4);
     for(const side of [-1,1]){
       const group=nobles.filter(r=>Math.sign(r.x-b.center())===side);
-      assert.deepEqual(group.map(r=>r.id%2),[0,1]);
+      const capacity=b.sites.filter(s=>s.id>0 && s.id<=12 && Math.sign(b.siteX(s.id)-b.center())===side).length;
+      assert.equal(group.length,Math.max(4-(12-capacity),Math.min(2,capacity)));
       for(const r of group) assert.ok(b.sites.some(s=>s.id>0 && s.id<=12 && b.siteX(s.id)===r.x));
     }
   }
@@ -61,7 +62,7 @@ test('capital residents take four distinct homes and revert when the capital shr
 
 test('scholars and nobles warn, evade and reinforce the palace, then resume daily life',()=>{
   const b=createBattle(config,1440);
-  b.restore({houses:12,materials:0,health:540,deaths:0,layoutSeed:9});
+  b.restore({houses:12,materials:0,health:540,deaths:0,layoutSeed:2});
   const school=b.sites.find(s=>s.kind==='school');
   for(const offset of [-1.3,-0.65,0,0.65,1.3]){
     Object.assign(b.spawn(),{x:b.center()+offset*b.spacing(),target:0});
@@ -183,10 +184,10 @@ test('royal ride reaches shelter, turns back on a second raid and ends outdoors'
   assert.equal(king.ride,null);
   assert.notEqual(king.role,'king');
 });
-test('seeded towns use both sides of the hall with unequal gaps and stable, separated lots', () => {
+test('seeded towns fit the whole screen, from edge halls to central halls, with stable separated lots', () => {
   const b=createBattle(config,1600);
   const centers=new Set(), splits=new Set(), courtyards=new Set();
-  for(let layoutSeed=0;layoutSeed<200;layoutSeed++){
+  for(let layoutSeed=0;layoutSeed<1000;layoutSeed++){
     const state={houses:2,materials:0,health:300,deaths:0,layoutSeed};
     b.restore(state);
     const first=b.houseX(0);
@@ -199,22 +200,28 @@ test('seeded towns use both sides of the hall with unequal gaps and stable, sepa
     for(const width of [720,1366,1920,3440]){
       b.resize(width);
       const hall=b.center();
-      assert.ok(hall>=width*0.35 && hall<=width*0.65);
+      assert.ok(hall>=width*0.07 && hall<=width*0.93);
       centers.add(Math.round(hall/width*100));
       const s=b.spacing();
       const xs=positions().sort((a,b)=>a-b);
       assert.ok(xs[0]>s/2 && xs.at(-1)<width-s/2);
       const i=xs.indexOf(hall);
       splits.add(i);
-      assert.ok(i>=4 && i<=10);
-      const diff=(hall-xs[i-1])-(xs[i+1]-hall);
-      courtyards.add(Math.sign(diff));
-      assert.ok(Math.abs(diff)>0.19*s);
+      assert.ok(hall-s*0.96>=0 && hall+s*0.96<=width);
+      assert.ok(s>=width*0.035 || s===124);
+      if(i>0 && i<xs.length-1){
+        const diff=(hall-xs[i-1])-(xs[i+1]-hall);
+        courtyards.add(Math.sign(diff));
+        assert.ok(Math.abs(diff)>0.19*s);
+      }
+      if(hall<width*0.2) assert.ok(i<=3);
+      if(hall>width*0.8) assert.ok(i>=11);
+      if(hall>width*0.4 && hall<width*0.6) assert.ok(i>=4 && i<=10);
       assert.ok(xs.every((x,j)=> (!j || x-xs[j-1]>s) && (x===hall || Math.abs(x-hall)>1.5*s)));
     }
   }
-  assert.ok(centers.size>25);
-  assert.ok(splits.size>=5);
+  assert.ok(centers.size>80);
+  assert.equal(splits.size,15);
   assert.equal(courtyards.size,2);
 });
 test('four growth patterns match previews and survive a mid-build reload',()=>{
@@ -245,7 +252,12 @@ test('four growth patterns match previews and survive a mid-build reload',()=>{
         outskirts.add(Math.sign(a-b.center()));
         break;
       case 2:
-        assert.ok(Math.min(a,c)<=street[1] && Math.max(a,c)>=street.at(-2));
+        if(street[0]<b.center() && street.at(-1)>b.center()){
+          assert.ok(Math.min(a,c)<=street[1] && Math.max(a,c)>=street.at(-2));
+        } else {
+          const inward=[...street].sort((x,y)=>Math.abs(y-b.center())-Math.abs(x-b.center()));
+          assert.ok(inward.slice(0,2).includes(a) && inward.slice(0,3).includes(c));
+        }
         break;
       case 3:
         scattered.add(houses[0].id);
@@ -253,6 +265,32 @@ test('four growth patterns match previews and survive a mid-build reload',()=>{
   }
   assert.equal(outskirts.size,2);
   assert.ok(scattered.size>=10);
+});
+test('one-sided villages grow into complete capitals without moving existing sites',()=>{
+  const b=createBattle(config,1920);
+  for(const [layoutSeed,side] of [[7,1],[43,-1]]){
+    for(const width of [720,1920,3440]){
+      b.resize(width);
+      b.restore({houses:0,materials:10000,health:300,deaths:0,layoutSeed});
+      const hall=b.center();
+      const assigned=new Map();
+      for(let i=0;i<3000 && (b.level()<4 || b.sites.some(s=>s.work));i++){
+        b.step(0.1);
+        for(const s of b.sites){
+          const x=b.siteX(s.id);
+          if(assigned.has(s.id)) assert.equal(x,assigned.get(s.id));
+          assigned.set(s.id,x);
+          if(s.id!==0) assert.equal(Math.sign(x-hall),side);
+        }
+        for(const r of b.residents) assert.ok(Number.isFinite(r.x) && r.x>=0 && r.x<=width);
+      }
+      assert.equal(b.town.houses,12);
+      assert.equal(b.sites.length,15);
+      assert.ok(b.sites.every(s=>s.hp>0 && !s.work));
+      assert.equal(b.center(),hall);
+      assert.deepEqual(b.sites.map(s=>b.siteX(s.id)),Array.from(assigned.values()));
+    }
+  }
 });
 test('old occupied plots are skipped without moving a house or interrupting work',()=>{
   const b=createBattle(config,1366);

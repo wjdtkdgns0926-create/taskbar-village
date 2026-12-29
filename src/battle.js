@@ -62,7 +62,7 @@
         const left=ids.filter(id=>lots[id]<0).reverse();
         const right=ids.filter(id=>lots[id]>0).reverse();
         const ends=roll()<0.5?[left,right]:[right,left];
-        for(const end of ends) take(end,2);
+        for(const end of ends) if(end.length) take(end,2);
         while(left.length || right.length) {
           take(roll()*(left.length+right.length)<left.length?left:right,2);
         }
@@ -80,24 +80,33 @@
         z ^= z + Math.imul(z ^ z >>> 7, z | 61);
         return ((z ^ z >>> 14) >>> 0) / 4294967296;
       }
-      origin = 0.35 + roll()*0.30;
+      // The hall can start anywhere along almost the entire taskbar.
+      origin = 0.07 + roll()*0.86;
       lots[0] = 0;
       const count = config.maxHouses+2;
-      const left = Math.round(count*origin + roll()-0.5);
       const nearSide = roll()<0.5 ? -1 : 1;
       const offsets = [];
-      pitch = Infinity;
-      for(const side of [-1,1]) {
-        const capacity = side<0 ? left : count-left;
-        const room = side<0 ? origin : 1-origin;
-        // Leave an open yard on one side and a closer neighbour on the other.
+      const streets = [-1,1].map(side=>{
+        const distances=[];
+        // Different yards and irregular gaps give each street its own shape.
         let distance = (side===nearSide ? 1.56 : 1.98) + roll()*0.22;
-        for(let i=0;i<capacity;i++) {
-          if(i) distance += 1.04 + roll()**2*0.5;
-          offsets.push(side*distance);
+        for(let i=0;i<count;i++) {
+          if(i) distance += 1.04 + roll()**2*0.85;
+          distances.push(distance);
         }
-        pitch = Math.min(pitch,room/(distance+0.72));
+        return distances;
+      });
+      // Choose the split that fits the largest building scale on both sides.
+      // An edge hall may have no available lots on its short side.
+      // The empty side still reserves room for the eventual palace roof.
+      const span=(street,n)=>n?street[n-1]+0.72:1.08;
+      let left=0;
+      pitch=0;
+      for(let n=0;n<=count;n++){
+        const fit=Math.min(origin/span(streets[0],n),(1-origin)/span(streets[1],count-n));
+        if(fit>pitch){pitch=fit;left=n;}
       }
+      offsets.push(...streets[0].slice(0,left).map(x=>-x),...streets[1].slice(0,count-left));
       offsets.sort((a,b)=>Math.abs(a)-Math.abs(b));
       // Reserve public buildings at varying distances within the settlement.
       const marketSlot = 3+Math.floor(roll()*3);
@@ -107,13 +116,16 @@
         lots[i===marketSlot ? market : i===schoolSlot ? school : id++]=distance;
       });
       buildOrder=planGrowth(roll);
-      // Pick separate residential lots, leaving the school and stalls clear.
-      for(const side of [-1,1]) {
-        const street=lots.slice(1,market).filter(x=>x*side>0);
-        const inner=Math.floor((street.length-1)*0.28);
-        const outer=Math.ceil((street.length-1)*0.78);
-        residences.set(side<0?0:13,street[inner]);
-        residences.set(side<0?7:12,street[outer]);
+      // Assign four distinct homes, even when all houses lie on one side.
+      const houses=lots.slice(1,market);
+      const available=[...houses];
+      residences.clear();
+      for(const [resident,side,fraction] of [[0,-1,0.28],[13,1,0.28],[7,-1,0.78],[12,1,0.78]]){
+        const preferred=available.filter(x=>x*side>0);
+        const pool=preferred.length?preferred:available;
+        const target=pool[Math.round((pool.length-1)*fraction)];
+        residences.set(resident,target);
+        available.splice(available.indexOf(target),1);
       }
     }
     function homeX(i) {
