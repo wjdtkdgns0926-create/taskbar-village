@@ -14,11 +14,12 @@ const clips = [
   [60,631,240,290],[374,640,182,281],[663,622,233,305],[1005,640,189,283],
   [46,953,204,292],[349,939,236,306],[688,936,190,310],[950,939,291,305]
 ];
-function sprite(index, x, bottom, h, direction = 1, limit = Infinity) {
+function sprite(index, x, bottom, h, direction = 1, limit = Infinity, tilt = 0) {
   const [sx,sy,sw,sh] = clips[index];
   const scale = Math.min(h / sh, limit / sw);
   ctx.save();
   ctx.translate(Math.round(x), Math.round(bottom));
+  if(tilt) ctx.rotate(tilt);
   ctx.scale(direction, 1);
   ctx.drawImage(atlas, sx,sy,sw,sh, -sw*scale/2,-sh*scale,sw*scale,sh*scale);
   ctx.restore();
@@ -30,10 +31,10 @@ if (atlas) {
 let published = battle.snapshot(), lastPublishedAt = 0;
 
 function publishState(now = 0, force = false) {
+  if (!force && now-lastPublishedAt<config.statePublishMs && published.materials===battle.town.materials &&
+      published.phase===battle.phase) return;
   const state = battle.snapshot();
-  if (JSON.stringify(state) === JSON.stringify(published)) return;
-  const critical = state.houses !== published.houses || state.materials !== published.materials || state.deaths !== published.deaths || (state.health === 0) !== (published.health === 0);
-  if (!force && !critical && now - lastPublishedAt < config.statePublishMs) return;
+  if (JSON.stringify(state)===JSON.stringify(published)) return;
   window.village.save(state);
   published = state;
   if (now) lastPublishedAt = now;
@@ -75,46 +76,84 @@ function drawBuilding(x, w, h, center = false) {
   ctx.fillStyle = '#727d69'; ctx.fillRect(x - w / 2 + 7, y + 24, 9, 10);
   if (center) ctx.fillRect(x + w / 2 - 16, y + 24, 9, 10);
 }
+const jobNames = { clear:'철거', build:'신축', upgrade:'기와 개량' };
 function drawVillage() {
-  const center = width / 2;
-  if (atlas?.naturalWidth) {
-    const s = battle.spacing();
-    if (battle.phase !== 'alive') return sprite(7,center,height,78);
-    const level = battle.level();
-    for (let i=0; i<battle.town.houses; i++) {
-      const slot = Math.floor(i/2) + (level ? 2.55 : 1.35);
-      sprite(battle.tiled(i) ? 1 : 0, center + (i%2 ? 1 : -1)*slot*s,height,72,1,s*0.99);
+  const s=battle.spacing();
+  for (const site of battle.sites) {
+    const x=battle.siteX(site.id), hall=site.kind==='hall';
+    const icon=hall ? (battle.level()===4?6:battle.level()>=2?5:4) : {straw:0,tile:1,market:2,school:3}[site.kind];
+    const w=s*(hall?1.92:0.96), h=hall?78+battle.level()*11:72;
+    const top=height-Math.min(h,w*clips[icon][3]/clips[icon][2]);
+    const p=site.progress;
+    if (!site.hp && site.work!=='build') {
+      const fraction=site.work==='clear'?1-p:1;
+      if(atlas?.naturalWidth) sprite(7,x,height,h*0.78*fraction,site.id%2?-1:1,w*fraction);
+      ctx.fillStyle='#544136';
+      for(let j=0;j<6;j++) ctx.fillRect(x+(j-3)*w/7,height-4-(j%3)*2,7,4+(j%3)*2);
+      if(!site.work) continue;
+    } else if (site.work!=='build') {
+      const hit=battle.impacts.find(i=>i.kind==='siege' && i.site===site.id);
+      const shake=hit ? hit.dir*2*Math.cos(hit.age*48)*(1-hit.age/0.24) : 0;
+      if(atlas?.naturalWidth) sprite(icon,x+shake,height,h,1,w);
+      else drawBuilding(x,Math.min(60,w),h,hall);
     }
-    if (level) sprite(2,center-1.55*s,height,69,1,s);
-    if (level >= 2) sprite(3,center+1.55*s,height,73,1,s);
-    sprite(level === 4 ? 6 : level >= 2 ? 5 : 4,center,height,78+level*11,1,s*2);
-    return;
+    if(site.work && site.work!=='clear') {
+      const frameHeight=(height-top)*(0.2+p*0.8);
+      ctx.fillStyle='#754b2c';
+      for(const side of [-1,1]) ctx.fillRect(x+side*w*0.38,height-frameHeight,4,frameHeight);
+      ctx.fillStyle='#c79552';
+      for(let j=0;j<1+Math.floor(p*4);j++) ctx.fillRect(x-w*0.43,height-5-j*frameHeight/5,w*0.86,4);
+      if(p>0.65) {
+        ctx.strokeStyle='#654832';ctx.lineWidth=4;ctx.beginPath();
+        ctx.moveTo(x-w*0.45,height-frameHeight+10);ctx.lineTo(x,height-frameHeight-4);
+        ctx.lineTo(x+w*0.45,height-frameHeight+10);ctx.stroke();
+      }
+    }
+    const bar=Math.min(65,w*0.84);
+    const ratio=site.hp/config.buildingHP[site.kind];
+    const y=Math.min(top-8,height-54);
+    const besieged=battle.monsters.some(m=>m.target===site.id && m.attacking && m.rival===null);
+    if (besieged) {
+      ctx.fillStyle='#892e22';ctx.fillRect(x-22,y-18,44,16);
+      ctx.fillStyle='#fff3d5';ctx.font='bold 11px "Malgun Gothic",sans-serif';
+      ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('공격 중',x,y-10);
+    }
+    ctx.fillStyle='#292824';ctx.fillRect(x-bar/2-1,y-1,bar+2,6);
+    ctx.fillStyle=besieged || ratio<0.3?'#e06951':ratio<0.65?'#edb454':'#8ac599';
+    ctx.fillRect(x-bar/2,y,bar*ratio,4);
+    if(site.work) {
+      ctx.fillStyle='#ffcd71';ctx.fillRect(x-bar/2,y+6,bar*p,3);
+      ctx.fillStyle='#312a20';ctx.fillRect(x-40,y-20,80,17);
+      ctx.font='11px "Malgun Gothic",sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+      ctx.fillStyle='#ffdd91';ctx.fillText(jobNames[site.work]+' '+Math.floor(p*100)+'%',x,y-11);
+    }
   }
-  if (battle.phase !== 'alive') {
-    ctx.fillStyle = '#52453e'; ctx.fillRect(center - 34, height - 9, 68, 9);
-    ctx.fillStyle = '#827467'; ctx.fillRect(center - 20, height - 23, 13, 16);
-    ctx.fillRect(center + 12, height - 17, 18, 10);
-    return;
-  }
-  const spacing = Math.min(75, Math.max(12, (width - 80) / 13));
-  const houseWidth = Math.min(56, Math.max(10, spacing - 6));
-  for (let i = 0; i < battle.town.houses; i++) {
-    const side = i % 2 === 0 ? -1 : 1;
-    const slot = Math.floor(i / 2) + 1;
-    drawBuilding(center + side * slot * spacing, houseWidth, 54 + (i % 3) * 4);
-  }
-  drawBuilding(center, Math.min(72, Math.max(26, spacing)), 66 + battle.level() * 12, true);
+}
+// Pull back, spring forward at contact, then settle onto the ground.
+function strike(t) {
+  if(t < -0.32 || t >= 0.26) return 0;
+  if(t < -0.12) return -0.55*(t+0.32)/0.2;
+  if(t < 0) return -0.55+1.55*((t+0.12)/0.12)**2;
+  return (1-t/0.26)**2;
+}
+function recoil(t) {
+  return t<0 || t>=0.24 ? 0 : Math.sin(Math.PI*Math.sqrt(t/0.24));
 }
 function drawMonster(monster) {
   const size = config.monsterSize;
   const progress = Math.min(1, monster.fall / config.fallSeconds);
-  const x = Math.round(monster.x - size / 2);
-  const y = Math.round(-size + height * progress);
+  const d=monster.direction;
+  const thrust=monster.attacking ? strike(monster.swing-config.monsterHitAt) : 0;
+  const flinch=monster.rival!==null ? recoil(monster.swing-config.counterHitAt) : 0;
+  const cx=monster.x+d*(thrust*8-flinch*6);
+  const tilt=d*(thrust*0.19-flinch*0.16);
+  const x = Math.round(cx - size / 2);
+  const y = Math.round(-size + height * progress-Math.max(0,thrust)*5-flinch*2);
   if (atlas?.naturalWidth) {
-    sprite(15,monster.x,y+size,size);
+    sprite(15,cx,y+size,size,d,Infinity,tilt);
     ctx.font = 'bold 13px "Malgun Gothic", sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#312421';
-    ctx.fillText(monster.glyph,monster.x+1,y+size*0.69);
+    ctx.fillText(monster.glyph,cx+d+tilt*11,y+size*0.69);
     ctx.fillStyle = '#482e2e'; ctx.fillRect(x,y-4,size,3);
     ctx.fillStyle = '#ed8b67'; ctx.fillRect(x,y-4,size*monster.hp/monster.maxHp,3);
     return;
@@ -128,20 +167,119 @@ function drawMonster(monster) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#fff3d8';
-  ctx.fillText(monster.glyph, monster.x, y + size / 2);
+  ctx.fillText(monster.glyph, cx, y + size / 2);
   ctx.fillStyle = 'rgba(24, 23, 26, 0.9)';
   ctx.fillRect(x, y - 7, size, 4);
   ctx.fillStyle = '#e88c77';
   ctx.fillRect(x, y - 7, size * Math.max(0, monster.hp / monster.maxHp), 4);
 }
+function drawPalanquin(king) {
+  const p=king.ride.progress;
+  if(p===1) return;
+  const depth=p*p;
+  const scale=1-0.65*depth;
+  const step=Math.sin(p*32);
+  const d=king.direction;
+  ctx.save();
+  ctx.translate(king.x,height-depth*Math.min(19,battle.spacing()*0.2));
+  ctx.scale(scale,scale);
+  ctx.globalAlpha=Math.min(1,(1-p)*6);
+  // Two bearers walking out of phase, with the poles at shoulder height.
+  for(const side of [-1,1]) {
+    const lift=side*step;
+    if(atlas?.naturalWidth) sprite(8,side*33,-1-lift,34,d,Infinity,0.055*lift);
+    else {
+      ctx.fillStyle='#dab986';
+      ctx.fillRect(side*33-6,-32-lift,12,31);
+    }
+  }
+  ctx.translate(0,-Math.abs(step)*1.5);
+  const rect=(color,x,y,w,h)=>{ctx.fillStyle=color;ctx.fillRect(x,y,w,h);};
+  const gold='#edbf65', red='#9d342b', dark='#44242a';
+  rect(dark,-44,-19,88,4);
+  rect('#cd8646',-43,-19,86,1);
+  rect(dark,-20,-48,40,32);
+  rect('#74242a',-17,-46,34,27);
+  if(atlas?.naturalWidth) sprite(14,0,-10,38,d);
+  else rect(gold,-7,-42,14,19);
+  for(const side of [-1,1]) {
+    rect(red,side*16-3,-48,6,30);
+    rect(gold,side*16-1,-45,2,26);
+    rect(gold,side*22-1,-46,2,9);
+    rect('#d35036',side*22-2,-38+side*step,4,6);
+  }
+  rect(dark,-21,-26,42,16);
+  rect(red,-19,-24,38,12);
+  rect(gold,-19,-24,38,2);
+  rect(gold,-19,-14,38,1);
+  for(const x of [-12,0,12]) rect(gold,x-2,-20,4,4);
+  // Curved blue-green eaves and a gilded roof finial.
+  ctx.beginPath();
+  ctx.moveTo(-26,-51);
+  ctx.quadraticCurveTo(-14,-47,0,-60);
+  ctx.quadraticCurveTo(14,-47,26,-51);
+  ctx.lineTo(20,-46);ctx.lineTo(-20,-46);ctx.closePath();
+  ctx.fillStyle='#244c4b';ctx.fill();
+  ctx.strokeStyle=dark;ctx.lineWidth=1.3;ctx.stroke();
+  rect(gold,-21,-47,42,1.5);
+  rect(gold,-2,-63,4,5);
+  rect(gold,-4,-60,8,2);
+  ctx.restore();
+}
+function drawFan(r,x,bottom,thrust) {
+  const warning=r.activity==='warn';
+  const wave=warning?Math.sin(r.signal*10):0;
+  const silk=r.id===0 || r.id===7 ? '#a5dbcc' : '#ffc690';
+  ctx.save();
+  ctx.translate(x,bottom);
+  ctx.scale(r.direction,1);
+  ctx.translate(6,-16);
+  ctx.rotate(warning ? 0.6+wave*0.55 : r.attacking ? 0.45+thrust*1.15 : 0.96);
+  ctx.fillStyle='#684431';
+  ctx.fillRect(-1,-8,2,10);
+  ctx.translate(0,-5);
+  const size=warning || r.attacking ? 14 : 10;
+  ctx.beginPath();
+  ctx.moveTo(0,0);
+  ctx.lineTo(-size*0.8,-size*0.65);
+  ctx.quadraticCurveTo(0,-size*1.5,size*0.8,-size*0.65);
+  ctx.closePath();
+  ctx.fillStyle=warning?'#ffdb79':silk;
+  ctx.fill();
+  ctx.strokeStyle='#643b2b';ctx.lineWidth=1.2;ctx.stroke();
+  ctx.beginPath();
+  for(const i of [-1,0,1]) {
+    ctx.moveTo(0,0);
+    ctx.lineTo(i*size*0.42,-size*(1-0.12*Math.abs(i)));
+  }
+  ctx.lineWidth=0.7;ctx.strokeStyle='#ac5c37';ctx.stroke();
+  ctx.restore();
+  if(warning && wave>0) {
+    ctx.beginPath();
+    for(const i of [-1,0,1]){
+      ctx.moveTo(x+i*4,bottom-44);
+      ctx.lineTo(x+i*8,bottom-48-wave*4);
+    }
+    ctx.lineWidth=3;ctx.strokeStyle='#913d29';ctx.stroke();
+    ctx.lineWidth=1.5;ctx.strokeStyle='#ffe899';ctx.stroke();
+  }
+}
 function drawResident(resident) {
-  const x = Math.round(resident.x);
+  if(resident.ride) return;
+  const d=resident.direction;
+  const flinch=resident.attacking ? recoil(resident.swing-config.monsterHitAt) : 0;
+  const thrust=resident.attacking ? strike(resident.swing-config.counterHitAt) : 0;
+  const x = Math.round(resident.x+d*(thrust*5-flinch*(resident.role==='guard'?3:7)));
   if (atlas?.naturalWidth) {
     const female = resident.id % 2;
-    const icon = ({king:14,guard:13,teacher:female?11:10,merchant:female?12:8})[resident.role] ?? (female?9:8);
-    const bob = resident.moving ? Math.abs(Math.sin(resident.walkPhase*10))*2 : 0;
-    const reach = resident.attacking ? Math.sin(resident.walkPhase*23)*4*resident.direction : 0;
-    sprite(icon,x+reach,height-bob,icon===14?49:icon===13?45:40,resident.direction);
+    const scholar=resident.role==='teacher'||resident.role==='noble';
+    const icon = scholar ? (female?11:10) : ({king:14,guard:13,merchant:female?12:8})[resident.role] ?? (female?9:8);
+    const running=resident.activity==='flee' && resident.moving;
+    const bob = resident.moving ? Math.abs(Math.sin(resident.walkPhase*10))*(running?4:2) : 0;
+    const lean=resident.activity==='warn'?0.07*Math.sin(resident.signal*10):0;
+    const bottom=height-bob-flinch*2;
+    sprite(icon,x,bottom,icon===14?49:icon===13?45:40,d,Infinity,d*(running?0.17:thrust*0.13-flinch*0.16+lean));
+    if(resident.role==='noble' || resident.activity==='warn') drawFan(resident,x,bottom,thrust);
     if (resident.carrying) {
       ctx.fillStyle='#322745'; ctx.fillRect(x+resident.direction*10-5,height-23,10,9);
     } else if (resident.activity === 'trade') {
@@ -152,10 +290,9 @@ function drawResident(resident) {
       ctx.fillStyle='#ffedc4'; ctx.fillRect(x-6,height-22,13,7);
       ctx.fillStyle='#765535'; ctx.fillRect(x,height-22,1,7);
     }
-    if (resident.attacking) {
-      ctx.strokeStyle='#ffcc68'; ctx.lineWidth=2; ctx.beginPath();
-      ctx.moveTo(x+resident.direction*12,height-9);
-      ctx.lineTo(x+resident.direction*25,height-27+reach); ctx.stroke();
+    if (jobNames[resident.activity] && !resident.moving) {
+      ctx.fillStyle='#ffe9b4';
+      ctx.fillRect(x+resident.direction*12,height-30+Math.sin(resident.walkPhase*13)*8,8,5);
     }
     return;
   }
@@ -180,40 +317,72 @@ function drawResident(resident) {
   ctx.lineWidth = resident.attacking ? 3 : 2;
   ctx.beginPath();
   ctx.moveTo(x + resident.direction * 8, y + 22);
-  ctx.lineTo(toolX, y + (resident.attacking ? 14 + Math.sin(resident.walkPhase * 25) * 7 : 8));
+  ctx.lineTo(toolX, y + (resident.attacking ? 14 + thrust*8 : 8));
   ctx.stroke();
   if (resident.carrying > 0) {
     ctx.fillStyle = '#4b3847'; ctx.fillRect(x + resident.direction * 11 - 6, y + 18, 12, 12);
     ctx.strokeStyle = '#dfcbb0'; ctx.strokeRect(x + resident.direction * 11 - 5, y + 19, 10, 10);
   }
 }
+function drawImpact({x,dir,age,kind}) {
+  const p=age/0.24, y=height-19;
+  const counter=kind==='counter';
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(dir,1);
+  ctx.globalAlpha=1-p*p;
+  ctx.lineCap='round';
+  // Three ember-edged claw tracks or a single rising blade of light.
+  for(let i=counter?0:-1;i<=(counter?0:1);i++) {
+    const offset=i*5, sign=counter?-1:1;
+    ctx.beginPath();
+    ctx.moveTo(offset-9+p*7,sign*(-14+p*9));
+    ctx.quadraticCurveTo(offset+7,sign*(-6+p*7),offset+4,sign*(7+p*9));
+    ctx.strokeStyle=counter?'#92522b':'#612d32';
+    ctx.lineWidth=(counter?5:3.5)*(1-p);
+    ctx.stroke();
+    ctx.strokeStyle=counter?'#fff5bc':'#ff9259';
+    ctx.lineWidth=(counter?3:1.8)*(1-p);
+    ctx.stroke();
+  }
+  for(let i=0;i<7;i++) {
+    const a=i*2.4, r=(i%2?19:13)*p;
+    ctx.fillStyle=i%2?'#ffba54':'#fff5cd';
+    ctx.fillRect(Math.cos(a)*r,Math.sin(a)*r-3,3-p,3-p);
+  }
+  ctx.restore();
+}
 function drawStatus() {
   const town = battle.town;
-  const text = battle.phase === 'ruin' ? `마을 멸망 · 재건까지 ${Math.ceil(battle.phaseRemaining)}초` : battle.phase === 'rebuilding' ? `생존자가 돌아왔습니다 · 재건 ${Math.ceil(battle.phaseRemaining)}초` :
-    `${battle.era()} · 집 ${town.houses}/${config.maxHouses} · 주민 ${battle.residents.length} · 괴물 ${battle.monsters.length}`;
+  const text = battle.phase==='ruin' ? '폐허 · 주민 귀환까지 '+Math.ceil(battle.phaseRemaining)+'초' :
+    battle.phase==='rebuilding' ? '마을 재건 중' :
+    battle.era()+' · 집 '+town.houses+'/'+config.maxHouses+' · 주민 '+battle.residents.length+' · 괴물 '+battle.monsters.length;
   const cost = battle.nextCost();
-  const resources = `재료 ${town.materials}${cost === null ? ' (건설 완료)' : `/${cost}`} · 체력 ${Math.ceil(town.health)}/${battle.maxHealth()} · 멸망 ${town.deaths}${active ? '' : ' · 정지'}`;
+  const ruins = battle.sites.filter(s=>!s.hp && s.work!=='build').length;
+  const resources = '재료 '+town.materials+(cost===null?'':'/'+cost)+' · 폐허 '+ruins+' · 멸망 '+town.deaths+(active?'':' · 정지');
   ctx.font = '12px "Malgun Gothic", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const panelWidth = Math.min(width, Math.ceil(Math.max(ctx.measureText(text).width, ctx.measureText(resources).width)) + 24);
-  const panelX = (width - panelWidth) / 2, panelY = Math.max(0, height - 170);
+  const panelX = Math.max(0, Math.min(width-panelWidth,battle.center()-panelWidth/2)), panelY = Math.max(0, height - 205);
   ctx.fillStyle = 'rgba(29, 36, 34, 0.80)';
   ctx.fillRect(panelX, panelY, panelWidth, 43);
   ctx.fillStyle = '#f5f2e6';
-  ctx.fillText(text, width / 2, panelY + 11, Math.max(1, panelWidth - 8));
-  ctx.fillText(resources, width / 2, panelY + 26, Math.max(1, panelWidth - 8));
-  const barWidth = Math.max(1, panelWidth - 16);
-  ctx.fillStyle = '#493b39'; ctx.fillRect(panelX + 8, panelY + 36, barWidth, 4);
-  ctx.fillStyle = '#8cc7a3'; ctx.fillRect(panelX + 8, panelY + 36, barWidth * town.health / battle.maxHealth(), 4);
+  ctx.fillText(text, panelX + panelWidth/2, panelY + 11, Math.max(1, panelWidth - 8));
+  ctx.fillText(resources, panelX + panelWidth/2, panelY + 26, Math.max(1, panelWidth - 8));
 }
 function draw() {
   ctx.clearRect(0, 0, width, height);
   drawFloor();
   drawVillage();
   for (const corpse of battle.corpses) drawCorpse(corpse);
-  for (const monster of battle.monsters) drawMonster(monster);
-  for (const resident of battle.residents) drawResident(resident);
+  // Keep both combatants visible in front of bystanders and passing raiders.
+  for (const monster of battle.monsters) if(monster.rival===null) drawMonster(monster);
+  for (const resident of battle.residents) if(!resident.attacking) drawResident(resident);
+  for (const monster of battle.monsters) if(monster.rival!==null) drawMonster(monster);
+  for (const resident of battle.residents) if(resident.attacking) drawResident(resident);
+  for (const resident of battle.residents) if(resident.ride) drawPalanquin(resident);
+  for (const impact of battle.impacts) drawImpact(impact);
   drawStatus();
 }
 function resize() {
@@ -228,21 +397,21 @@ function resize() {
   schedule();
 }
 function schedule() {
-  if (frame === null && active && !document.hidden && battle.isBusy()) frame = requestAnimationFrame(animate);
+  if (frame === null && active && !document.hidden) frame = requestAnimationFrame(animate);
 }
 function animate(now) {
   frame = null;
   if (!active || document.hidden) { lastFrame = null; return; }
   if (lastFrame === null) lastFrame = now;
   const elapsed = now - lastFrame;
-  if (elapsed >= 1000 / config.framesPerSecond - 1) {
+  const fps = battle.isBusy() ? config.framesPerSecond : config.strollFPS;
+  if (elapsed >= 1000 / fps - 1) {
     lastFrame = now;
     battle.step(Math.min(0.25, elapsed / 1000));
     publishState(now);
     draw();
   }
-  if (battle.isBusy()) schedule();
-  else lastFrame = null;
+  schedule();
 }
 function haltAnimation() {
   if (frame !== null) cancelAnimationFrame(frame);
@@ -251,8 +420,8 @@ function haltAnimation() {
 }
 function pause() { active = false; haltAnimation(); publishState(0, true); draw(); }
 function resume() { active = true; draw(); schedule(); }
-function spawn() { if (active && !document.hidden) { battle.spawn(); schedule(); } }
-function clear() { haltAnimation(); battle.reset(); publishState(0, true); draw(); }
+function spawn(letter) { if (active && !document.hidden) { battle.spawn(letter); schedule(); } }
+function clear() { haltAnimation(); battle.reset(); publishState(0, true); draw(); schedule(); }
 window.addEventListener('resize', resize);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) haltAnimation();

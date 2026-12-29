@@ -8,7 +8,7 @@ const { createTownSave } = require('./town-save');
 const { normalizeTown } = require('./town-state');
 const config = require('./config');
 
-let overlay, tray, capture;
+let overlay, tray, capture, practice;
 let paused = true;
 let hidden = false;
 let locked = false;
@@ -74,7 +74,8 @@ function syncCapture() {
       capture.stop();
       send('battle-pause');
     } else {
-      capture.start();
+      if (practice) capture.stop();
+      else capture.start();
       send('battle-resume');
     }
   } catch {
@@ -106,12 +107,36 @@ function makeTrayIcon() {
   return nativeImage.createFromBitmap(pixels, { width, height: width });
 }
 
+function openPractice() {
+  if (practice) { practice.show(); practice.focus(); return; }
+  practice = new BrowserWindow({
+    width: 450, height: 240, autoHideMenuBar: true, show: false,
+    webPreferences: { sandbox:true, contextIsolation:true, nodeIntegration:false, spellcheck:false,
+      preload:path.join(__dirname,'practice-preload.js') }
+  });
+  const win=practice;
+  syncCapture();
+  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  win.webContents.on('will-navigate',event=>event.preventDefault());
+  win.on('closed',()=>{ practice=null; syncCapture(); });
+  win.loadFile(path.join(__dirname,'renderer','practice.html')).then(()=>{
+    if (!win.isDestroyed()) win.show();
+  }).catch(()=>{ if(!win.isDestroyed()) win.destroy(); });
+}
+ipcMain.on('practice-input',(event,letter)=>{
+  if (!practice?.isFocused() || event.sender!==practice.webContents ||
+      paused || locked || hidden || suspended || quitting) return;
+  if (typeof letter==='string' && /^[^\s\p{C}]$/u.test(letter)) send('practice-letter',letter);
+});
+
 function updateTray() {
   if (!tray || quitting) return;
-  tray.setToolTip(`taskbar-village · ${capture?.running ? '키 신호 감지 중' : '감지 중지'}${saveFailed ? ' · 저장 실패' : ''}`);
+  const status = capture?.running ? '키 신호 감지 중' : practice && !paused && !hidden ? '직접 입력 모드' : '감지 중지';
+  tray.setToolTip(`taskbar-village · ${status}${saveFailed ? ' · 저장 실패' : ''}`);
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: capture?.running ? '키 신호 감지 중' : '키 신호 감지 중지', enabled: false },
+    { label: status, enabled: false },
     { type: 'separator' },
+    { label: practice ? '직접 입력창 보기' : '직접 입력 모드', click: openPractice, enabled: !hidden && !paused },
     { label: paused ? '다시 시작' : '잠시 멈추기', click: () => { paused = !paused; syncCapture(); } },
     { label: hidden ? '마을 표시' : '마을 숨기기', click: () => {
       hidden = !hidden;
@@ -130,7 +155,12 @@ function updateTray() {
       const { response } = await dialog.showMessageBox({ type: 'warning', title: '마을 초기화',
         message: '현재 마을, 재료, 멸망 횟수를 모두 초기화할까요?', buttons: ['초기화', '취소'], defaultId: 1, cancelId: 1, noLink: true });
       if (quitting) return;
-      if (response === 0) send('clear');
+      if (response === 0) {
+        latestTown = { houses: 0, materials: 0, health: config.villageBaseHealth, deaths: 0, layoutSeed: Math.floor(Math.random() * 2 ** 32) };
+        dirty = true;
+        flushSave();
+        send('village-restore', latestTown);
+      }
       paused = wasPaused; syncCapture();
     } },
     { type: 'separator' },
@@ -150,7 +180,7 @@ async function start() {
   const { response } = await dialog.showMessageBox({
     type: 'info',
     title: 'taskbar-village · 마을에서 왕도까지',
-    message: '다른 프로그램에서 키를 뗄 때, 무작위 글자 괴물이 나타납니다.',
+    message: '다른 앱에서는 무작위 글자를 표시합니다. 트레이의 직접 입력 모드에서는 전용 창에 적은 글자가 괴물에 표시됩니다.',
     detail: '키를 뗐다는 신호만 사용합니다. 키 코드, 글자, 조합키 정보 및 입력 시각을 읽거나 기록하지 않습니다. 입력 데이터를 외부로 전송하지 않습니다. 트레이 메뉴에서 감지를 중지하거나 게임을 끝낼 수 있습니다. 네이티브 입력 감지 라이브러리는 동의한 뒤에만 시작합니다. 로그인 화면이나 중요한 입력을 할 때는 감지를 멈춰 주세요.',
     buttons: ['동의하고 시험 시작', '종료'],
     defaultId: 1, cancelId: 1, noLink: true
@@ -159,6 +189,7 @@ async function start() {
 
   saveStore = createTownSave(app.getPath('userData'));
   latestTown = saveStore.load();
+  latestTown.layoutSeed ??= Math.floor(Math.random() * 2 ** 32);
   dirty = true;
   saveTimer = setInterval(flushSave, config.saveIntervalMs);
 

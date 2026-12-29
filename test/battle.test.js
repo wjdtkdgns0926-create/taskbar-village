@@ -27,17 +27,67 @@ test('falling monster is not damaged before touching the ground', () => {
   assert.equal(battle.corpses.length, 0);
 });
 
-test('residents chase a distant monster, collect its corpse and return home', () => {
+test('unopposed attacks land once per swing even at different frame rates', () => {
+  for(const fps of [4,15,30,60]){
+    const b=createBattle(config,1600);
+    b.residents.length=0;
+    const m=Object.assign(b.spawn(),{x:b.center()+config.siegeRange,fall:config.fallSeconds});
+    const hall=b.sites[0];
+    const hp=hall.hp;
+    for(let i=1;i<=fps*3;i++){
+      b.step(1/fps);
+      const hits=Math.floor((i/fps+config.attackCycle-config.monsterHitAt)/config.attackCycle+1e-8);
+      assert.ok(Math.abs(hall.hp-(hp-hits*config.monsterDamagePerSecond*config.attackCycle))<1e-7);
+      assert.equal(m.direction,-1);
+    }
+  }
+});
+
+test('intercepting a siege cancels the pending blow, then the monster and resident trade hits', () => {
+  const b=createBattle(config,1600);
+  const r=b.residents[0];
+  b.residents.length=1;
+  const x=b.center()+config.siegeRange;
+  r.x=x+160;
+  const m=Object.assign(b.spawn(),{x,fall:config.fallSeconds,hp:6,maxHp:6});
+  const before=b.snapshot();
+  advance(b,0.3);
+  assert.equal(m.direction,-1);
+  assert.equal(m.rival,null);
+  r.x=x+config.attackRange;
+  advance(b,0.1);
+  assert.equal(m.rival,r.id);
+  assert.equal(m.direction,1);
+  assert.equal(r.direction,-1);
+  assert.equal(r.attacking,true);
+  assert.equal(b.impacts.length,0);
+  advance(b,0.3);
+  assert.equal(b.impacts[0].kind,'claw');
+  assert.equal(m.hp,6);
+  advance(b,0.4);
+  assert.equal(b.impacts[0].kind,'counter');
+  assert.equal(m.hp,3);
+  assert.deepEqual(b.snapshot(),before);
+  r.x=x+160;
+  advance(b,0.4);
+  assert.equal(m.rival,null);
+  assert.equal(b.impacts[0].kind,'siege');
+  assert.ok(b.sites[0].hp<before.sites[0].hp);
+  b.reset();
+  assert.equal(b.impacts.length,0);
+});
+
+test('residents chase a distant monster, collect its corpse and resume strolling', () => {
   const battle = createBattle(config, 1000, () => 0.12);
   const homes = battle.residents.map((resident) => resident.x);
-  battle.spawn();
+  battle.spawn().x = battle.center()<500 ? 920 : 80;
   advance(battle, 2.5);
-  assert.ok(battle.residents.some((resident, i) => resident.x < homes[i]));
+  assert.ok(battle.residents.some((resident, i) => resident.x !== homes[i]));
   advance(battle, 20);
   assert.equal(battle.monsters.length, 0);
   assert.equal(battle.corpses.length, 0);
   assert.equal(battle.town.materials, 1);
-  assert.deepEqual(battle.residents.map((resident) => resident.x), homes);
+  assert.ok(battle.residents.every(r=>r.activity==='stroll'));
   assert.equal(battle.isBusy(), false);
 });
 

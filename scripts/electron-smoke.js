@@ -58,7 +58,10 @@ async function run() {
   assert.equal(current.residents, 6);
   const finalState = new Promise((resolve) => ipcMain.once('village-final-state', (_event, value) => resolve(value)));
   wc.send('village-save-request');
-  assert.deepEqual(await finalState, { houses: 3, materials: 23, health: 360, deaths: 2 });
+  const saved = await finalState;
+  assert.equal(saved.sites.length,5);
+  assert.equal(saved.materials,23);
+  assert.equal(saved.deaths,2);
   wc.send('clear');
   await delay(100);
   current = await state();

@@ -8,8 +8,9 @@ const vm = require('node:vm');
 const config = require('../src/config');
 const { createBattle } = require('../src/battle');
 
-function setup() {
+function setup(withAtlas=false) {
   const fills = [], labels = [], saves = [], finalSaves = [];
+  const rotations=[];
   const handlers = {};
   const waiting = new Map();
   let nextFrame = 1;
@@ -19,7 +20,9 @@ function setup() {
       fillRect: (...args) => fills.push(args),
       fillText: (text) => labels.push(text),
       measureText: (text) => ({ width: text.length * 8 }),
-      strokeRect() {}, setTransform() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}
+      strokeRect() {}, setTransform() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
+      save() {}, restore() {}, translate() {}, scale() {}, quadraticCurveTo() {}, closePath() {}, fill() {},
+      drawImage() {}, rotate(angle) { rotations.push(angle); }
     })
   };
   const document = { hidden: false, getElementById: () => canvas, addEventListener() {} };
@@ -34,6 +37,7 @@ function setup() {
   } };
   let battle;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8'), {
+    Image: withAtlas ? class { naturalWidth=1260; } : undefined,
     villageConfig: config,
     createVillageBattle: (c, w) => (battle = createBattle(c, w, () => 0.5)),
     document, window,
@@ -41,11 +45,48 @@ function setup() {
     cancelAnimationFrame: (id) => waiting.delete(id)
   });
   handlers.resume();
-  return { fills, labels, canvas, handlers, waiting, battle, saves, finalSaves, tick(now) {
+  return { fills, labels, canvas, handlers, waiting, battle, saves, finalSaves, rotations, tick(now) {
     const first = waiting.entries().next().value;
     if (first) { waiting.delete(first[0]); first[1](now); }
   } };
 }
+
+test('palanquin is drawn on both journeys and hidden inside the palace',()=>{
+  const scene=setup(true);
+  scene.handlers.restore({houses:12,materials:0,health:540,deaths:0,layoutSeed:42});
+  const king=scene.battle.residents[14];
+  scene.handlers.spawn();
+  const seen=new Set();
+  for(let t=0;t<16000;t+=34){
+    scene.tick(t);
+    if(!king.activity) continue;
+    const poles=scene.fills.some(([x,y,w,h])=>x===-44 && y===-19 && w===88 && h===4);
+    assert.equal(poles,['enterPalace','leavePalace'].includes(king.activity));
+    seen.add(king.activity);
+  }
+  assert.deepEqual([...seen],['enterPalace','shelter','leavePalace','stroll']);
+});
+
+test('sprite animation shows siege, claw and counter without marking a defended house as attacked',()=>{
+  const scene=setup(true);
+  const {battle:b,handlers,labels,rotations}=scene;
+  handlers.restore({houses:3,materials:0,health:360,deaths:0,layoutSeed:42});
+  const x=b.houseX(2), side=Math.sign(x-b.center());
+  for(const r of b.residents) if(r.role==='farmer') r.x=b.center()-side*(70+r.id*3);
+  const monster=Object.assign(b.spawn('격'),{x:x-side*config.siegeRange,target:b.sites[3].id,fall:config.fallSeconds});
+  const effects=new Set();
+  for(let t=0;t<10000;t+=34){
+    scene.tick(t);
+    for(const i of b.impacts) effects.add(i.kind);
+    if(b.monsters.length && monster.attacking){
+      assert.ok(labels.includes('격'));
+      assert.equal(labels.includes('공격 중'),monster.rival===null);
+    }
+  }
+  assert.deepEqual([...effects],['siege','claw','counter']);
+  assert.ok(rotations.some(a=>a>0.06) && rotations.some(a=>a< -0.06));
+  assert.equal(b.monsters.length,0);
+});
 
 test('DPI canvas, ground and feet align at the bottom edge', () => {
   const scene = setup();
@@ -70,19 +111,22 @@ test('blank spawn draws the random letter, then corpse and collected material', 
   assert.ok(visibleCorpse);
   assert.equal(scene.battle.town.materials, 1);
   assert.equal(scene.battle.corpses.length, 0);
-  assert.equal(scene.waiting.size, 0);
+  assert.equal(scene.waiting.size, 1);
 });
 
-test('restore loads houses and residents; final save sends only four town fields', () => {
+test('restore loads houses and residents; final save preserves sites without monster data', () => {
   const scene = setup();
   const saved = { houses: 3, materials: 28, health: 340, deaths: 2 };
   scene.handlers.restore(saved);
   assert.equal(scene.battle.residents.length, 6);
   assert.equal(scene.battle.level(), 1);
   scene.handlers.saveRequest();
-  assert.deepEqual(scene.finalSaves[0], saved);
+  assert.deepEqual(scene.finalSaves[0],scene.battle.snapshot());
+  assert.equal(scene.finalSaves[0].sites.length,5);
+  assert.equal(scene.finalSaves[0].materials,28);
   scene.handlers.clear();
-  assert.deepEqual(scene.saves.at(-1), { houses: 0, materials: 0, health: 300, deaths: 0 });
+  assert.equal(scene.saves.at(-1).sites.length,1);
+  assert.equal(scene.saves.at(-1).sites[0].hp,300);
 });
 
 test('pause freezes the battle, ignores further signals and resumes without clearing state', () => {
@@ -102,7 +146,7 @@ test('pause freezes the battle, ignores further signals and resumes without clea
   scene.tick(5134);
   assert.ok(scene.battle.monsters[0].fall > elapsed);
   scene.handlers.clear();
-  assert.equal(scene.waiting.size, 0);
+  assert.equal(scene.waiting.size, 1);
   assert.equal(scene.battle.monsters.length, 0);
   assert.equal(scene.battle.residents.length, 3);
 });

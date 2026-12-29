@@ -2,6 +2,238 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {createBattle} = require('../src/battle');
 const config = require('../src/config');
+test('capital residents take four distinct homes and revert when the capital shrinks',()=>{
+  const b=createBattle(config,1440);
+  for(let layoutSeed=0;layoutSeed<200;layoutSeed++){
+    b.restore({houses:12,materials:0,health:540,deaths:0,layoutSeed});
+    const nobles=b.residents.filter(r=>r.role==='noble');
+    assert.equal(b.residents.length,15);
+    assert.equal(nobles.length,4);
+    assert.equal(b.residents.filter(r=>r.role==='teacher').length,2);
+    assert.equal(new Set(nobles.map(r=>r.x)).size,4);
+    for(const side of [-1,1]){
+      const group=nobles.filter(r=>Math.sign(r.x-b.center())===side);
+      assert.deepEqual(group.map(r=>r.id%2),[0,1]);
+      for(const r of group) assert.ok(b.sites.some(s=>s.id>0 && s.id<=12 && b.siteX(s.id)===r.x));
+    }
+  }
+  const house=b.sites[1];
+  house.hp=0.001;
+  Object.assign(b.spawn(),{x:b.siteX(house.id),target:house.id,fall:config.fallSeconds});
+  for(let i=0;i<10;i++) b.step(0.1);
+  assert.equal(b.level(),3);
+  assert.ok(!b.residents.some(r=>r.role==='noble'));
+});
+
+test('scholars and nobles warn, evade and reinforce the palace, then resume daily life',()=>{
+  const b=createBattle(config,1440);
+  b.restore({houses:12,materials:0,health:540,deaths:0,layoutSeed:9});
+  const school=b.sites.find(s=>s.kind==='school');
+  for(const offset of [-1.3,-0.65,0,0.65,1.3]){
+    Object.assign(b.spawn(),{x:b.center()+offset*b.spacing(),target:0});
+  }
+  Object.assign(b.spawn(),{x:b.siteX(school.id),target:school.id});
+  const responders=b.residents.filter(r=>['teacher','noble'].includes(r.role));
+  const alerted=new Set(),fighters=new Set();
+  for(let i=0;i<900;i++){
+    b.step(1/30);
+    for(const r of responders){
+      if(r.activity==='warn' || (r.activity==='flee' && r.moving)) alerted.add(r.id);
+      if(r.attacking) fighters.add(r.id%2);
+      assert.ok(Number.isFinite(r.x));
+    }
+    if(i===0) assert.ok(responders.filter(r=>r.role==='teacher').every(r=>r.activity==='flee'));
+  }
+  assert.equal(alerted.size,6);
+  assert.equal(fighters.size,2);
+  assert.equal(b.monsters.length,0);
+  for(const r of responders) assert.equal(r.activity,r.role==='teacher'?'teach':'stroll');
+});
+
+test('idle villagers walk and pause independently before any house exists',()=>{
+  const b=createBattle(config,1440);
+  const initial=b.snapshot();
+  const positions=b.residents.map(()=>new Set());
+  let mixed=false;
+  for(let i=0;i<450;i++){
+    b.step(1/15);
+    for(const r of b.residents) positions[r.id].add(Math.round(r.x));
+    mixed ||= b.residents.some(r=>r.moving) && b.residents.some(r=>!r.moving);
+  }
+  assert.ok(mixed);
+  assert.ok(positions.every(p=>p.size>30));
+  assert.deepEqual(b.snapshot(),initial);
+});
+
+test('vendors and king stroll within their posts, including after resize and attack',()=>{
+  for(const layoutSeed of [0,1,4,8]){
+    const b=createBattle(config,1920);
+    b.restore({houses:12,materials:0,health:540,deaths:0,layoutSeed});
+    const market=b.sites.find(s=>s.kind==='market');
+    for(const w of [1920,720,1366]){
+      b.resize(w);
+      const movers=new Set(), resting=new Set();
+      for(let i=0;i<450;i++){
+        if(i===100) b.spawn().x=b.center();
+        b.step(1/15);
+        for(const r of b.residents.filter(r=>['merchant','king'].includes(r.role))){
+          const king=r.role==='king';
+          const x=king?b.center():b.siteX(market.id);
+          if(!king && ['return','defend','flee'].includes(r.activity)) continue;
+          assert.ok(Math.abs(r.x-x)<=b.spacing()*(king?0.61:0.44));
+          if(['stroll','trade'].includes(r.activity)) (r.moving?movers:resting).add(r.id);
+        }
+      }
+      assert.equal(movers.size,3);
+      assert.equal(resting.size,3);
+      assert.equal(b.residents[2].activity,'trade');
+      assert.equal(b.residents[3].activity,'trade');
+      assert.equal(b.residents[14].activity,'stroll');
+    }
+  }
+});
+test('market raid sends one vendor fleeing and another into combat, then both return',()=>{
+  for(const width of [720,1366,3440]){
+    const b=createBattle(config,width);
+    b.restore({houses:12,materials:0,health:540,deaths:0,layoutSeed:43});
+    const market=b.sites.find(s=>s.kind==='market');
+    const x=b.siteX(market.id);
+    const fighter=b.residents[2],runner=b.residents[3];
+    const m=Object.assign(b.spawn(),{x,target:market.id});
+    const initial=runner.x;
+    b.step(0.1);
+    assert.equal(runner.activity,'flee');
+    assert.ok(runner.x>initial);
+    assert.equal(fighter.activity,'defend');
+    let hit=false, returned=false;
+    for(let i=0;i<600;i++){
+      b.step(1/30);
+      assert.ok(runner.x>=18 && runner.x<=width-18);
+      if(m.rival===fighter.id && fighter.attacking && m.hp<m.maxHp) hit=true;
+      if(runner.activity==='return') returned=true;
+    }
+    assert.ok(hit && returned);
+    assert.equal(b.monsters.length,0);
+    assert.equal(market.hp,config.buildingHP.market);
+    assert.equal(fighter.activity,'trade');
+    assert.equal(runner.activity,'trade');
+  }
+});
+test('royal ride reaches shelter, turns back on a second raid and ends outdoors',()=>{
+  const b=createBattle(config,1440);
+  b.restore({houses:12,materials:0,health:540,deaths:0,layoutSeed:2});
+  const king=b.residents[14], saved=b.snapshot();
+  b.spawn();
+  b.step(0.2);
+  assert.equal(king.activity,'enterPalace');
+  b.resize(720);
+  for(let i=0;i<16;i++) b.step(0.1);
+  assert.equal(king.activity,'shelter');
+  assert.equal(king.x,b.center());
+  b.monsters.length=0;
+  for(let i=0;i<8;i++) b.step(0.1);
+  assert.equal(king.activity,'leavePalace');
+  const p=king.ride.progress;
+  b.spawn();
+  b.step(0.1);
+  assert.ok(king.ride.progress>p);
+  b.monsters.length=0;
+  for(let i=0;i<35;i++) b.step(0.1);
+  assert.equal(king.activity,'stroll');
+  assert.equal(king.ride,null);
+  assert.deepEqual(b.snapshot(),saved);
+  b.spawn();
+  b.step(0.1);
+  b.sites[0].hp=0;
+  b.step(0.1);
+  assert.equal(king.ride,null);
+  assert.notEqual(king.role,'king');
+});
+test('seeded towns use both sides of the hall with unequal gaps and stable, separated lots', () => {
+  const b=createBattle(config,1600);
+  const centers=new Set(), splits=new Set(), courtyards=new Set();
+  for(let layoutSeed=0;layoutSeed<200;layoutSeed++){
+    const state={houses:2,materials:0,health:300,deaths:0,layoutSeed};
+    b.restore(state);
+    const first=b.houseX(0);
+    b.restore({...state, houses:12});
+    assert.equal(b.houseX(0),first);
+    const positions=()=>b.sites.map(s=>b.siteX(s.id));
+    const before=positions();
+    b.restore(b.snapshot());
+    assert.deepEqual(positions(),before);
+    for(const width of [720,1366,1920,3440]){
+      b.resize(width);
+      const hall=b.center();
+      assert.ok(hall>=width*0.35 && hall<=width*0.65);
+      centers.add(Math.round(hall/width*100));
+      const s=b.spacing();
+      const xs=positions().sort((a,b)=>a-b);
+      assert.ok(xs[0]>s/2 && xs.at(-1)<width-s/2);
+      const i=xs.indexOf(hall);
+      splits.add(i);
+      assert.ok(i>=4 && i<=10);
+      const diff=(hall-xs[i-1])-(xs[i+1]-hall);
+      courtyards.add(Math.sign(diff));
+      assert.ok(Math.abs(diff)>0.19*s);
+      assert.ok(xs.every((x,j)=> (!j || x-xs[j-1]>s) && (x===hall || Math.abs(x-hall)>1.5*s)));
+    }
+  }
+  assert.ok(centers.size>25);
+  assert.ok(splits.size>=5);
+  assert.equal(courtyards.size,2);
+});
+test('four growth patterns match previews and survive a mid-build reload',()=>{
+  const scattered=new Set(), outskirts=new Set();
+  for(let seed=0;seed<200;seed++){
+    let rng=seed;
+    const b=createBattle(config,1366,()=>((rng=(Math.imul(rng,1664525)+1013904223)>>>0)/2**32));
+    const initial={houses:0,materials:360,health:300,deaths:0,layoutSeed:seed};
+    b.restore({...initial,houses:12});
+    const order=b.sites.slice(1,13).map(s=>s.id);
+    assert.equal(new Set(order).size,12);
+    const street=order.map(id=>b.siteX(id)).sort((a,b)=>a-b);
+    b.restore(initial);
+    b.step(0.1);
+    b.restore(b.snapshot());
+    for(let i=0;i<350 && b.town.houses<3;i++) b.step(0.1);
+    const houses=b.sites.filter(s=>s.kind==='straw' && s.hp);
+    assert.equal(houses.length,3);
+    assert.deepEqual(houses.map(s=>s.id),order.slice(0,3));
+    const [a,c,d]=houses.map(s=>b.siteX(s.id));
+    switch(seed%4){
+      case 0:
+        assert.ok(houses.every(s=>s.id<=4));
+        break;
+      case 1:
+        assert.ok(Math.min(c,d)<a && a<Math.max(c,d));
+        assert.ok((c-b.center())*(d-b.center())>0);
+        outskirts.add(Math.sign(a-b.center()));
+        break;
+      case 2:
+        assert.ok(Math.min(a,c)<=street[1] && Math.max(a,c)>=street.at(-2));
+        break;
+      case 3:
+        scattered.add(houses[0].id);
+    }
+  }
+  assert.equal(outskirts.size,2);
+  assert.ok(scattered.size>=10);
+});
+test('old occupied plots are skipped without moving a house or interrupting work',()=>{
+  const b=createBattle(config,1366);
+  b.restore({houses:2,materials:180,health:340,deaths:0,layoutSeed:2});
+  const save=b.snapshot();
+  save.sites[1].id=1;
+  Object.assign(save.sites[2],{id:2,hp:0,work:'build',progress:0.6});
+  b.restore(save);
+  assert.deepEqual(b.snapshot(),save);
+  const coords=b.sites.map(s=>b.siteX(s.id));
+  for(let i=0;i<300;i++) b.step(0.1);
+  assert.equal(b.town.houses,3);
+  assert.deepEqual(b.sites.slice(0,3).map(s=>b.siteX(s.id)),coords);
+  assert.ok(b.sites[3].id>2);
+});
 test('retrofits, civilian routines, palace patrol and mobilization', () => {
   const b=createBattle(config,1600,()=>0.1);
   for(const n of [3,6,7,9,12]){
@@ -14,7 +246,7 @@ test('retrofits, civilian routines, palace patrol and mobilization', () => {
   }
   const king=b.residents.find(r=>r.role==='king');
   for(let i=0;i<300;i++) b.step(0.1);
-  assert.ok(Math.abs(king.x-800)<60);
+  assert.ok(Math.abs(king.x-b.center())<60);
   b.spawn();
   for(let i=0;i<65;i++) b.step(1/30);
   assert.equal(king.activity,'shelter');
