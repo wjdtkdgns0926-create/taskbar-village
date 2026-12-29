@@ -2,6 +2,40 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {createBattle} = require('../src/battle');
 const config = require('../src/config');
+test('isolated stalls and schools never trap a visitor in repeated rests',()=>{
+  for(const [layoutSeed,houses,width] of [[3,3,720],[9,6,720],[7,3,720],[3,3,1920]]){
+    const b=createBattle(config,width);
+    b.restore({houses,materials:0,health:300+20*houses,deaths:0,layoutSeed});
+    const idle=new Map();
+    for(let frame=0;frame<1200;frame++){
+      b.step(1/15);
+      for(const r of b.residents){
+        const previous=idle.get(r.id);
+        if(!previous || Math.abs(previous.x-r.x)>1 || r.activity==='upgrade'){
+          idle.set(r.id,{x:r.x,frame});
+        } else {
+          assert.ok(frame-previous.frame<60,'resident '+r.id+' stuck at '+r.activity);
+        }
+      }
+    }
+  }
+});
+test('unassigned guards keep moving during a prolonged raid',()=>{
+  const b=createBattle(config,720);
+  b.restore({houses:9,materials:0,health:480,deaths:0,layoutSeed:0});
+  Object.assign(b.spawn(),{hp:999,maxHp:999,x:b.center(),fall:config.fallSeconds});
+  const positions=new Map();
+  for(let i=0;i<450;i++){
+    b.step(1/15);
+    if(i<300) continue;
+    for(const r of b.residents.filter(r=>r.role==='guard' && !r.attacking)){
+      if(!positions.has(r.id)) positions.set(r.id,new Set());
+      positions.get(r.id).add(Math.round(r.x));
+    }
+  }
+  assert.equal(positions.size,2);
+  for(const xs of positions.values()) assert.ok(xs.size>10);
+});
 test('capital residents take four distinct homes and revert when the capital shrinks',()=>{
   const b=createBattle(config,1440);
   for(let layoutSeed=0;layoutSeed<200;layoutSeed++){

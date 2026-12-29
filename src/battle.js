@@ -165,8 +165,11 @@
         } else {
           const guard = r.role==='guard';
           const safe = standing();
-          const nearby = safe.filter(s=>Math.abs(siteX(s.id)-r.x)<spacing()*3);
-          const choices = guard || !nearby.length ? safe : nearby;
+          // A remote market or school may be the only nearby destination.
+          // Leave its frontage before considering another visit.
+          const other = safe.filter(s=>Math.abs(siteX(s.id)-r.x)>spacing()*0.72);
+          const nearby = other.filter(s=>Math.abs(siteX(s.id)-r.x)<spacing()*3);
+          const choices = !other.length ? safe : guard || !nearby.length ? other : nearby;
           const site = choices[Math.floor(roll()*choices.length)];
           const base = site ? siteX(site.id) : center();
           const radius = spacing()*(safe.length<=1 ? 1.2 : 0.65);
@@ -175,6 +178,12 @@
           else if (site?.id===market || site?.id===school) {
             activity=site.id===market?'shop':'study';
             x=base+side*spacing()*0.53;
+          }
+          // Clamping an edge lot or revisiting a stall can yield the same pixel.
+          const stride=Math.min(18,spacing()*0.5);
+          if(Math.abs(onGround(x,30)-r.x)<stride) {
+            x=r.x+(r.x<width/2?1:-1)*stride*2;
+            activity=guard?'patrol':'stroll';
           }
         }
         r.trip={ x:onGround(x,30), activity, speed:config.strollSpeed[r.role]*(0.8+0.4*roll()),
@@ -236,6 +245,11 @@
             .filter(x=>x>=lo && x<=hi && Math.abs(x-r.x)>24 &&
               monsters.every(m=>Math.abs(m.x-x)>buffer*0.8));
           if(cover.length) preferred=cover[Math.floor(rollWalk(r)*cover.length)];
+          else if(Math.abs(preferred-r.x)<12) {
+            // A clear road back from the screen edge is safer than a dead end.
+            const clearance=Math.abs(nearest.x-r.x)-buffer*0.8;
+            preferred=r.x-away*Math.min(clearance,buffer*0.6);
+          }
         }
         const fallback=(left+right)/2;
         const x=left>right ? fallback : clamp(preferred,left,right);
@@ -245,6 +259,19 @@
       r.activity='flee';
       move(r,r.escape.x,config.residentSpeed*0.86,dt);
       if(r.moving) r.walkPhase+=dt*1.65;
+      else {
+        r.direction=Math.sign(nearest.x-r.x)||r.direction;
+        r.walkPhase+=dt;
+      }
+    }
+    function standWatch(r,dt,anchor) {
+      // Walk a short beat around the assigned post while awaiting a target.
+      const radius=Math.min(42,spacing()*0.55);
+      const left=onGround(anchor-radius,30), right=onGround(anchor+radius,30);
+      if(r.x<=left+0.01) r.direction=1;
+      else if(r.x>=right-0.01) r.direction=-1;
+      move(r,r.direction>0?right:left,config.strollSpeed[r.role],dt);
+      if(r.moving) r.walkPhase+=dt;
     }
     const threatensMarket=m=>m.target===market || Math.abs(m.x-siteX(market))<spacing()*0.65;
     function warnOrEvade(r,dt) {
@@ -284,6 +311,11 @@
         flee(r,dt);
         return true;
       }
+      if(alarm && job==='farmer' && r.id===1 && level() && !r.carrying) {
+        r.trip=null;
+        flee(r,dt);
+        return true;
+      }
       r.escape=null;
       const civilian = ['teacher','noble','merchant','king'].includes(job);
       if (!alarm && !r.carrying && (civilian || !corpses.length)) {
@@ -300,14 +332,7 @@
       }
       if (alarm || r.carrying) r.trip=null;
       r.activity = alarm ? 'defend' : 'work';
-      if (r.carrying || (corpses.length && !civilian && (!alarm || r.id!==1))) return false;
-      if (alarm && !civilian && (job === 'guard' || r.id !== 1 || !level())) return false;
-      if (!level()) return false;
-      r.activity='shelter';
-      const destination = job==='teacher' ? homeX(r.id) : post(r) ?? homeX(r.id);
-      move(r,onGround(destination,24),config.residentSpeed,dt);
-      if (r.moving) r.walkPhase += dt;
-      return true;
+      return false;
     }
     function addResident(x=homeX(residents.length)) {
       const id=residents.length;
@@ -616,7 +641,10 @@
           } else if (!monsters.length) {
             stroll(resident,dt);
             continue;
-          } else move(resident,homeX(resident.id),config.residentSpeed,dt);
+          } else {
+            standWatch(resident,dt,homeX(resident.id));
+            continue;
+          }
         }
         if(resident.moving||resident.attacking) resident.walkPhase+=dt;
       }

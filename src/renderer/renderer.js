@@ -276,7 +276,9 @@ function drawResident(resident) {
     const icon = scholar ? (female?11:10) : ({king:14,guard:13,merchant:female?12:8})[resident.role] ?? (female?9:8);
     const running=resident.activity==='flee' && resident.moving;
     const bob = resident.moving ? Math.abs(Math.sin(resident.walkPhase*10))*(running?4:2) : 0;
-    const lean=resident.activity==='warn'?0.07*Math.sin(resident.signal*10):0;
+    const cornered=resident.activity==='flee' && !running;
+    const lean=resident.activity==='warn'?0.07*Math.sin(resident.signal*10):
+      cornered?-0.12+0.055*Math.sin(resident.walkPhase*13):0;
     const bottom=height-bob-flinch*2;
     sprite(icon,x,bottom,icon===14?49:icon===13?45:40,d,Infinity,d*(running?0.17:thrust*0.13-flinch*0.16+lean));
     if(resident.role==='noble' || resident.activity==='warn') drawFan(resident,x,bottom,thrust);
