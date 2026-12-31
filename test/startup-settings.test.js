@@ -36,14 +36,31 @@ test('development and other platforms never write login entries',()=>{
   }
 });
 
-test('store builds never create a Windows startup entry',()=>{
-  for(const channel of ['steam','stove']){
-    const app={isPackaged:true,getLoginItemSettings(){throw Error('must not read');},setLoginItemSettings(){throw Error('must not write');}};
-    const settings=createStartupSettings(app,'unused','win32',channel);
-    assert.equal(settings.available,false);
-    assert.equal(settings.load(),false);
-    assert.equal(settings.set(true),false);
+test('each packaged channel has an opt-in tray setting with its own executable and registry name',()=>{
+  const entries=new Map();
+  const app={isPackaged:true,
+    getLoginItemSettings(options){
+      const entry=[...entries.values()].find(e=>e.path===options.path);
+      return {openAtLogin:!!entry?.openAtLogin,executableWillLaunchAtLogin:!!entry?.enabled};
+    },
+    setLoginItemSettings(options){entries.set(options.name,options);}
+  };
+  const channels=['standalone','steam','stove'];
+  const settings=channels.map(channel=>createStartupSettings(app,'C:\\\\Games\\\\'+channel+'\\\\GlyphInvasion.exe','win32',channel));
+  for(const [i,setting] of settings.entries()){
+    assert.equal(setting.available,true);
+    assert.equal(setting.load(),false);
+    assert.equal(entries.size,i);
+    assert.equal(setting.set(true),true);
   }
+  assert.deepEqual([...entries.keys()],['GlyphInvasion','GlyphInvasionSteam','GlyphInvasionSTOVE']);
+  assert.ok(settings.every(s=>s.load()));
+  for(const [i,setting] of settings.entries()){
+    assert.equal(setting.set(false),true);
+    assert.equal(setting.load(),false);
+    assert.ok(settings.slice(i+1).every(s=>s.load()));
+  }
+  assert.equal(createStartupSettings(app,'unused','win32','unknown').available,false);
 });
 
 test('consent requires an explicit versioned record and persists apart from village data',()=>{

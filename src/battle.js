@@ -1,5 +1,6 @@
 (function () {
   'use strict';
+  const safety=typeof module!=='undefined'?require('./refuge'):globalThis.villageRefuge;
   const state = typeof module !== 'undefined' && module.exports ? require('./town-state') : globalThis.villageTownState;
 
   function createBattle(config, initialWidth, random = Math.random) {
@@ -13,7 +14,8 @@
     const standing = () => sites.filter(s => s.hp > 0);
     const ruinHealth = s => s.ruinHp ?? config.buildingHP[s.kind]*config.ruinHealthRatio;
     const siegeable = s => !!s && (s.hp>0 || (phase==='rebuilding' && ruinHealth(s)>0));
-    const level = () => Math.floor(town.houses / config.housesPerLevel);
+    let palace=false;
+    const level = () => palace&&siteAt(0)?.hp?4:Math.min(3,Math.floor(town.houses/config.housesPerLevel));
     const era = () => ['시골 마을','장터 마을','기와 마을','도시','왕도'][level()];
     const nextCost = () => homes().length >= config.maxHouses ? null : config.houseBaseCost + config.houseCostStep * homes().length;
     const clamp = (x,min,max) => Math.min(max,Math.max(min,x));
@@ -23,7 +25,7 @@
     }
     const choose = items => items[Math.floor(random()*items.length)];
     const snapshot = () => ({
-      version:2, layoutSeed:town.layoutSeed, materials:town.materials, deaths:town.deaths,
+      version:2,...(palace?{palace:true}:{}), layoutSeed:town.layoutSeed, materials:town.materials, deaths:town.deaths,
       phase, remaining:phaseRemaining, sites:sites.map(({id,kind,hp,work,progress,ruinHp})=>({id,kind,hp,work,progress,...(ruinHp===undefined?{}:{ruinHp})}))
     });
 
@@ -163,6 +165,25 @@
       }
       return null;
     }
+    function strollRadius(r) {
+      return r.role==='king' ? Math.min(54,spacing()*0.6) : spacing()*(r.role==='noble'?0.5:0.17);
+    }
+    function returnToPost(r,dt,anchor) {
+      if(anchor===null) return false;
+      const radius=strollRadius(r);
+      const left=onGround(anchor-radius,30),right=onGround(anchor+radius,30);
+      const target=onGround(anchor,30);
+      // A return is a single trip, not a per-frame correction at the edge of
+      // the stroll area. Finish it before choosing another walking destination.
+      if(r.trip&&(r.trip.x<left || r.trip.x>right)) r.trip=null;
+      if(r.x>=left-0.01 && r.x<=right+0.01 &&
+         !(r.activity==='return'&&Math.abs(r.x-target)>0.01)) return false;
+      r.trip=null;
+      r.activity='return';
+      move(r,target,config.residentSpeed*0.5,dt);
+      if(r.moving) r.walkPhase+=dt;
+      return true;
+    }
     function stroll(r, dt) {
       const anchor = post(r);
       const side = r.id%2 ? 1 : -1;
@@ -170,12 +191,14 @@
         const roll = () => rollWalk(r);
         let activity = 'stroll', x;
         if (anchor !== null) {
-          const king = r.role==='king';
           activity = r.role==='merchant' ? 'trade' : r.role==='teacher' ? 'teach' : 'stroll';
           // Keep the two vendors on opposite sides of the same counter.
-          const radius = king ? Math.min(54,spacing()*0.6) : spacing()*(r.role==='noble'?0.5:0.17);
+          const radius = strollRadius(r);
           const sign = r.x>anchor ? -1 : 1;
           x = anchor + sign*radius*(0.4+0.6*roll());
+          // At a screen edge the chosen side can be clamped to our feet.
+          if(Math.abs(onGround(x,30)-r.x)<Math.min(2,radius*0.2))
+            x=anchor-sign*radius*(0.4+0.6*roll());
         } else {
           const guard = r.role==='guard';
           const safe = standing();
@@ -199,6 +222,11 @@
             x=r.x+(r.x<width/2?1:-1)*stride*2;
             activity=guard?'patrol':'stroll';
           }
+        }
+        if(anchor===null){
+          const crowd=y=>residents.reduce((n,other)=>n+(other!==r&&Math.abs((other.trip?.x??other.x)-y)<26?1:0),0);
+          const options=[x,x-30,x+30,x-55,x+55].map(y=>onGround(y,30));
+          x=options.reduce((best,y)=>Math.abs(y-r.x)>16&&crowd(y)<crowd(best)?y:best);
         }
         r.trip={ x:onGround(x,30), activity, speed:config.strollSpeed[r.role]*(0.8+0.4*roll()),
           rest:config.strollPauseMin+roll()*(config.strollPauseMax-config.strollPauseMin) };
@@ -248,6 +276,14 @@
         else right=Math.min(right,m.x-36);
       }
       const buffer=Math.max(72,spacing()*1.4);
+      const gap=safety.refuge(r.x,monsters,width,18,buffer);
+      if(gap.distance<buffer*1.3){
+        r.escape=null;
+        r.activity='flee';
+        move(r,safety.steady(r,r.x,gap.target,dt),config.residentSpeed*0.86,dt);
+        if(r.moving)r.walkPhase+=dt*1.65;
+        return;
+      }
       const lo=Math.max(left,r.x-buffer), hi=Math.min(right,r.x+buffer);
       if(!r.escape || r.escape.time<=0 || r.escape.x<left || r.escape.x>right) {
         const away=nearest.x<=r.x ? 1 : -1;
@@ -271,12 +307,8 @@
       }
       r.escape.time-=dt;
       r.activity='flee';
-      move(r,r.escape.x,config.residentSpeed*0.86,dt);
+      move(r,safety.steady(r,r.x,r.escape.x,dt),config.residentSpeed*0.86,dt);
       if(r.moving) r.walkPhase+=dt*1.65;
-      else {
-        r.direction=Math.sign(nearest.x-r.x)||r.direction;
-        r.walkPhase+=dt;
-      }
     }
     function standWatch(r,dt,anchor) {
       // Walk a short beat around the assigned post while awaiting a target.
@@ -299,13 +331,40 @@
       // Even when cornered, turn toward the danger and wave for help.
       r.escape=null;
       r.activity='warn';
-      r.direction=Math.sign(threat.x-r.x)||r.direction;
+      // Keep watching the same side when two threats are equally close.
+      const side=Math.sign(threat.x-r.x);
+      if(side && side!==r.direction && !monsters.some(m=>
+        Math.sign(m.x-r.x)===r.direction && Math.abs(m.x-r.x)<Math.abs(threat.x-r.x)+12)){
+        r.lookTime=(r.lookTime||0)+dt;
+        if(r.lookTime>=0.45){r.direction=side;r.lookTime=0;}
+      }else r.lookTime=0;
     }
     function routine(r, dt, opponent) {
       const job = r.role, alarm = monsters.length > 0;
+      if(!alarm||opponent){safety.reset(r);r.lookTime=0;}
+      if(!alarm) {
+        if(['warn','flee','defend'].includes(r.activity)) r.trip=null;
+        r.caution=0;
+        r.signal=null;
+      }
       if(job==='king' && (alarm || r.ride)) {
         royalRide(r,dt,alarm);
         return true;
+      }
+      // Unassigned civilians keep their routines on the safe side of town.
+      if(alarm&&!opponent&&!r.carrying&&
+         (job==='merchant'||job==='teacher'||job==='noble'||(job==='farmer'&&r.id===1&&level()))){
+        const radius=170+Math.min(220,monsters.length*12);
+        const anchor=post(r);
+        const near=monsters.some(m=>Math.abs(m.x-r.x)<radius||Math.abs(m.x-(anchor??r.x))<radius||
+          (job==='noble'&&monsters.length>=5&&m.target===0));
+        if(near)r.caution=1.2+(r.id%5)*0.37;
+        else if(r.caution>0)r.caution-=dt;
+        else{
+          safety.reset(r);r.escape=null;
+          if(!returnToPost(r,dt,anchor)) stroll(r,dt);
+          return true;
+        }
       }
       if(alarm && (job==='teacher' || job==='noble')) {
         r.trip=null;
@@ -333,14 +392,7 @@
       r.escape=null;
       const civilian = ['teacher','noble','merchant','king'].includes(job);
       if (!alarm && !r.carrying && (civilian || !corpses.length)) {
-        const anchor=post(r);
-        const radius=(job==='merchant'||job==='teacher')?spacing()*0.17:spacing();
-        if (anchor!==null && Math.abs(r.x-anchor)>radius) {
-          r.activity='return';
-          move(r,anchor,config.residentSpeed*0.5,dt);
-          r.walkPhase+=dt;
-          return true;
-        }
+        if(returnToPost(r,dt,post(r))) return true;
         stroll(r,dt);
         return true;
       }
@@ -383,8 +435,9 @@
         phaseRemaining = ratio ? 0:config.ruinSeconds;
       }
       town.houses=homes().filter(s=>s.hp).length;
+      palace=!!siteAt(0)?.hp&&(data.palace===true||town.houses===config.maxHouses);
       if(phase!=='ruin') {
-        const target=config.residentCount+(phase==='alive'?homes().filter(s=>s.hp || s.work!=='build').length:town.houses);
+        const target=config.residentCount+(palace?config.maxHouses:phase==='alive'?homes().filter(s=>s.hp || s.work!=='build').length:town.houses);
         while(residents.length<target) addResident();
       }
     }
@@ -407,7 +460,7 @@
       idleSeconds = 0;
       // Keep a capital siege unlimited even when its first houses fall.
       if (!monsters.length) unlimitedRaid = false;
-      if (town.houses >= config.maxHouses) unlimitedRaid = true;
+      if (level()===4) unlimitedRaid = true;
       const health = config.monsterBaseHealth + config.monsterHealthPerLevel * level();
       const limit=config.maxMonsters+config.monsterLimitPerLevel*level();
       if (!unlimitedRaid && monsters.length >= limit) {
@@ -448,7 +501,7 @@
     function destroyTown() {
       town.deaths=Math.min(Number.MAX_SAFE_INTEGER,town.deaths+1);
       town.materials=0;
-      town.houses=0;
+      town.houses=0;palace=false;
       clearActors();
       for(const s of sites) { s.work=''; s.progress=0; }
       phase='ruin'; phaseRemaining=config.ruinSeconds;
@@ -468,6 +521,7 @@
           if(site.hp>0) {
             site.hp=Math.max(0,site.hp-damage);
             if(site.hp<1e-7) {
+              if(site.id===0)palace=false;
               site.hp=0; site.work=''; site.progress=0;
               town.houses=homes().filter(s=>s.hp).length;
               m.attacking=false;
@@ -573,6 +627,7 @@
       delete s.ruinHp;
       s.work='';
       town.houses=homes().filter(h=>h.hp).length;
+      if(town.houses===config.maxHouses&&siteAt(0)?.hp)palace=true;
       if(residents.length<config.residentCount+town.houses) addResident(x);
     }
     function step(dt) {
@@ -600,7 +655,13 @@
       const pending=new Set();
       for(const r of residents) {
         const next=role(r.id);
+        if(next===r.role)r.changeIn=null;
         if(next!==r.role && !r.carrying) {
+          if(next==='farmer'&&r.role!=='king'){
+            r.changeIn=(r.changeIn??(5+r.id%5))-dt;
+            if(r.changeIn>0)continue;
+          }
+          r.changeIn=null;
           r.role=next;
           r.trip=null;
           r.ride=null;

@@ -19,8 +19,9 @@ async function run() {
     (details, callback) => callback({ cancel: !details.url.startsWith('file:') }));
   const window = new BrowserWindow({ width: 640, height: 300, show: false, frame: false, transparent: true,
     webPreferences: { offscreen: true, backgroundThrottling: false, contextIsolation: true,
-      nodeIntegration: false, sandbox: true, preload: path.join(__dirname, '../src/preload.js') } });
+      nodeIntegration: false, sandbox: true, autoplayPolicy:'no-user-gesture-required', preload: path.join(__dirname, '../src/preload.js') } });
   const wc = window.webContents;
+  wc.setAudioMuted(true);
   await window.loadFile(path.join(__dirname, '../src/renderer/index.html'));
   const state = () => wc.executeJavaScript(`({ residents: battle.residents.length, monsters: battle.monsters.length,
     corpses: battle.corpses.length, materials: battle.town.materials, houses: battle.town.houses, fall: battle.monsters[0]?.fall ?? null, active,
@@ -67,8 +68,20 @@ async function run() {
   current = await state();
   assert.equal(current.residents, 3);
   assert.equal(current.corpses, 0);
+  const musicState=()=>wc.executeJavaScript('bgmPlayer.state()');
+  const musicWorld=(track,enabled,volume,sound=false)=>wc.send('world-options',{realtime:false,bgmEnabled:enabled,bgmTrack:track,bgmVolume:volume,sound});
+  wc.send('battle-resume');
+  musicWorld('village',true,25);
+  for(let i=0;i<25;i++){await delay(100);if((await musicState()).position>.1)break;}
+  let music=await musicState();assert.equal(music.track,'village');assert.equal(music.loop,true);assert.ok(music.ready>=2);assert.ok(music.position>.1);assert.equal(music.paused,false);
+  musicWorld('seasons',true,50,true);
+  for(let i=0;i<25;i++){await delay(100);if((await musicState()).position>.1)break;}
+  music=await musicState();assert.equal(music.track,'seasons');assert.equal(music.loop,true);assert.ok(music.position>.1);assert.equal(music.paused,false);assert.equal(music.volume,.325);
+  wc.send('battle-pause');await delay(150);assert.equal((await musicState()).paused,true);
+  wc.send('battle-resume');await delay(150);assert.equal((await musicState()).paused,false);
+  musicWorld('seasons',false,50,true);await delay(150);assert.equal((await musicState()).paused,true);
   window.destroy();
-  return 'PASS: real isolated Electron renderer, Canvas floor, spawn, pause/resume, combat, material collection, town restore/final save and reset (no global input hook loaded).';
+  return 'PASS: real isolated Electron renderer, Canvas floor, spawn, pause/resume, combat, material collection, town restore/final save reset, both BGM tracks, loop, independent SFX/music, pause/resume, and track selection (no global input hook loaded).';
 }
 
 function finish(message, status) {
@@ -76,4 +89,4 @@ function finish(message, status) {
   app.exit(status);
 }
 app.whenReady().then(run).then((result) => finish(result, 0), (error) => finish(`FAIL: ${error.message}`, 1));
-setTimeout(() => finish('FAIL: timeout', 1), 16000).unref();
+setTimeout(() => finish('FAIL: timeout', 1), 24000).unref();

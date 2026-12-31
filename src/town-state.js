@@ -40,7 +40,7 @@
     }
     if ((phase === 'alive' && (!ids.has(0) || !clean.some(s=>s.hp))) ||
         (phase === 'ruin' && clean.some(s=>s.hp))) return null;
-    return { version:2, layoutSeed, materials, deaths, phase, remaining, sites:clean };
+    return { version:2,...(data.palace===true&&clean.some(s=>s.id===0&&s.hp)?{palace:true}:{}), layoutSeed, materials, deaths, phase, remaining, sites:clean };
   }
   const api = { freshTown, maxHealth, normalizeTown };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

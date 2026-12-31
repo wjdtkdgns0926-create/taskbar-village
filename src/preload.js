@@ -4,7 +4,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 // Renderer cannot access raw IPC events or the native input library.
 contextBridge.exposeInMainWorld('village', {
+  onWorld: callback=>{ipcRenderer.on('world-options',(_event,value)=>callback(value));},
   onLanguage: callback=>{ipcRenderer.on('language-change',(_event,code)=>callback(code));},
+  onOpacity: callback=>{ipcRenderer.on('overlay-opacity',(_event,value)=>callback(value));},
   onInfoToggle: (callback) => { ipcRenderer.on('info-toggle', (_event,enabled)=>callback(enabled)); },
   showInfo: (data) => ipcRenderer.send('info-state',data),
   onSpawn: (callback) => {

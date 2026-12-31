@@ -136,7 +136,7 @@ test('the simultaneous monster limit still increases across the first four growt
   }
 });
 
-test('capital siege remains unlimited after a house falls, then the lower cap returns after the raid',()=>{
+test('capital siege remains unlimited after a house falls, including subsequent raids while the palace stands',()=>{
   const b=createBattle(config,1920,()=>0.5);
   b.restore({houses:12,materials:0,health:540,deaths:0,layoutSeed:42});
   for(let i=0;i<130;i++) b.spawn();
@@ -146,13 +146,13 @@ test('capital siege remains unlimited after a house falls, then the lower cap re
   b.residents.length=0;
   advance(b,0.5);
   assert.equal(house.hp,0);
-  assert.equal(b.level(),3);
+  assert.equal(b.level(),4);
   const count=b.monsters.length;
   b.spawn();
   assert.equal(b.monsters.length,count+1);
   b.monsters.length=0;
   for(let i=0;i<150;i++) b.spawn();
-  assert.equal(b.monsters.length,105);
+  assert.equal(b.monsters.length,150);
 });
 
 test('corpse limit merges excess remains without losing materials; reset restores residents', () => {

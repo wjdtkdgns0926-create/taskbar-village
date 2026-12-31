@@ -56,8 +56,11 @@ test('capital residents take four distinct homes and revert when the capital shr
   house.hp=0.001;
   Object.assign(b.spawn(),{x:b.siteX(house.id),target:house.id,fall:config.fallSeconds});
   for(let i=0;i<10;i++) b.step(0.1);
-  assert.equal(b.level(),3);
-  assert.ok(!b.residents.some(r=>r.role==='noble'));
+  assert.equal(b.level(),4);
+  assert.ok(b.residents.some(r=>r.role==='noble'));
+  b.restore(b.snapshot());
+  assert.equal(b.level(),4);
+  assert.equal(b.residents[14].role,'king');
 });
 
 test('scholars and nobles warn, evade and reinforce the palace, then resume daily life',()=>{
@@ -83,6 +86,68 @@ test('scholars and nobles warn, evade and reinforce the palace, then resume dail
   assert.equal(fighters.size,2);
   assert.equal(b.monsters.length,0);
   for(const r of responders) assert.equal(r.activity,r.role==='teacher'?'teach':'stroll');
+});
+
+test('nobles walk and rest without reversing in place when a distant raider remains',()=>{
+  for(const [width,layoutSeed,fps] of [[1920,2,15],[1366,0,30],[720,43,30],[3440,71,15]]){
+    const b=createBattle(config,width,()=>0.5);
+    b.restore({houses:12,materials:0,health:540,deaths:0,layoutSeed});
+    const noble=b.residents.filter(r=>r.role==='noble').reduce((a,r)=>r.x>a.x?r:a);
+    const anchor=noble.x;
+    // Keep one distant threat in the air: the raid is still active, but this
+    // resident should be able to stroll around their home in safety.
+    const m=Object.assign(b.spawn(),{x:25,target:1});
+    let prev=0, min=anchor,max=anchor,resting=false;
+    for(let i=0;i<20*fps;i++){
+      m.fall=0;
+      const x=noble.x;
+      b.step(1/fps);
+      const dir=Math.sign(noble.x-x);
+      assert.ok(!dir||!prev||dir===prev,'adjacent walking frames reversed direction');
+      prev=dir;
+      assert.equal(noble.activity,'stroll');
+      min=Math.min(min,noble.x);max=Math.max(max,noble.x);
+      resting||=!noble.moving;
+    }
+    assert.equal(b.monsters.length,1);
+    assert.ok(max-min>b.spacing()*0.5);
+    assert.ok(resting);
+  }
+});
+
+test('all four nobles finish returning home and resume normal walks after combat',()=>{
+  for(const [width,layoutSeed,fps] of [[1920,2,15],[1366,0,30],[720,43,30],[3440,71,15]]){
+    const b=createBattle(config,width,()=>0.5);
+    b.restore({houses:12,materials:0,health:540,deaths:0,layoutSeed});
+    const nobles=b.residents.filter(r=>r.role==='noble');
+    const records=nobles.map(r=>({r,anchor:r.x,prev:0,min:Infinity,max:-Infinity,resting:false}));
+    for(const r of nobles) Object.assign(b.spawn(),{x:r.x,target:0});
+    for(let i=0;i<60*fps&&b.monsters.length;i++) b.step(1/fps);
+    assert.equal(b.monsters.length,0);
+    assert.equal(b.level(),4);
+    for(let i=0;i<25*fps;i++){
+      const before=records.map(({r})=>({x:r.x,activity:r.activity}));
+      b.step(1/fps);
+      for(const [j,s] of records.entries()){
+        const {r,anchor}=s;
+        assert.ok(!r.attacking && !r.caution && r.signal===null);
+        if(before[j].activity==='return' && r.activity==='stroll')
+          assert.ok(Math.abs(before[j].x-anchor)<0.02,'started strolling before reaching home');
+        if(i<10*fps) continue;
+        const dir=Math.sign(r.x-before[j].x);
+        assert.ok(!dir||!s.prev||dir===s.prev,'repeated direction reversal after raid');
+        s.prev=dir;
+        assert.equal(r.activity,'stroll');
+        assert.ok(Math.abs(r.x-anchor)<=b.spacing()*0.5+0.01);
+        s.min=Math.min(s.min,r.x);s.max=Math.max(s.max,r.x);
+        s.resting||=!r.moving;
+      }
+    }
+    for(const s of records){
+      assert.ok(s.max-s.min>b.spacing()*0.5);
+      assert.ok(s.resting);
+    }
+  }
 });
 
 test('idle villagers walk and pause independently before any house exists',()=>{

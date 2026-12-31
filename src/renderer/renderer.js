@@ -8,9 +8,21 @@ const canvas = document.getElementById('village');
 const ctx = canvas.getContext('2d');
 let width = Math.max(1, window.innerWidth), height = window.innerHeight;
 const battle = globalThis.createVillageBattle(config, width);
+const scenery=globalThis.villageScenery.createScenery(config);
+const life=globalThis.villageLife?.createLife();
+const skyLayer=globalThis.villageLife?.createSky();
+let soundEnabled=false,volumes={},bgmOptions={};
+const bgmPlayer=globalThis.villageBgm?.createPlayer();
+const lifeAtlas=typeof Image==='function'?new Image():null;
+const workAtlas=typeof Image==='function'?new Image():null;
+if(workAtlas){workAtlas.onload=draw;workAtlas.src='work-atlas.png';}
+if(lifeAtlas){lifeAtlas.onload=draw;lifeAtlas.src='life-atlas.png';}
 let frame = null, lastFrame = null;
 let active = false;
 const atlas = typeof Image === 'function' ? new Image() : null;
+const natureAtlas = typeof Image === 'function' ? new Image() : null;
+const childAtlas = typeof Image === 'function' ? new Image() : null;
+let natureTexture=natureAtlas;
 const clips = [
   [6,58,305,218],[316,60,310,218],[637,60,295,222],[941,62,308,216],
   [5,365,305,220],[314,365,312,218],[627,335,315,248],[943,366,310,212],
@@ -30,6 +42,28 @@ function sprite(index, x, bottom, h, direction = 1, limit = Infinity, tilt = 0) 
 if (atlas) {
   atlas.onload = draw;
   atlas.src = 'atlas.png';
+}
+if(childAtlas){
+  childAtlas.onload=draw;
+  childAtlas.src='children-atlas.png';
+}
+if(natureAtlas){
+  natureAtlas.onload=()=>{
+    // Clean the low-opacity paper haze when compositing the watercolor
+    // sprites onto a transparent desktop. Keep the original PNG unchanged.
+    if(typeof document.createElement==='function'){
+      try {
+        const texture=document.createElement('canvas');
+        texture.width=natureAtlas.naturalWidth;texture.height=natureAtlas.naturalHeight;
+        const c=texture.getContext('2d');c.drawImage(natureAtlas,0,0);
+        const pixels=c.getImageData(0,0,texture.width,texture.height);
+        globalThis.villageScenery.cleanScenery(pixels.data,texture.width);
+        c.putImageData(pixels,0,0);natureTexture=texture;
+      } catch { natureTexture=natureAtlas; }
+    }
+    draw();
+  };
+  natureAtlas.src='scenery-atlas.png';
 }
 let published = battle.snapshot(), lastPublishedAt = 0;
 
@@ -80,8 +114,74 @@ function drawBuilding(x, w, h, center = false) {
   if (center) ctx.fillRect(x + w / 2 - 16, y + 24, 9, 10);
 }
 const jobNames = { clear:true, build:true, upgrade:true };
-function drawVillage() {
+function houseDetails(site,icon,x,top,now){
+  const h=height-top,w=h*clips[icon][2]/clips[icon][3];
+  const t=life.time+site.id*2.71;
+  ctx.save();
+  ctx.translate(x,top);
+  if(life.snow>0){
+    const straw=icon===0||icon===4;
+    const palace=icon===6;
+    const span=w*(straw?0.21:palace?0.16:0.28);
+    const ridge=h*(palace?0.075:straw?0.09:0.08);
+    ctx.globalAlpha=Math.min(0.86,life.snow*1.6);
+    ctx.strokeStyle='#e3e8e4';ctx.lineCap='round';
+    ctx.lineWidth=0.55+life.snow*Math.min(3.5,h*0.06);
+    ctx.beginPath();ctx.moveTo(-span,ridge);
+    ctx.quadraticCurveTo(0,ridge+h*(straw?-0.046:0.095),span,ridge);ctx.stroke();
+    ctx.lineWidth*=0.66;
+    for(let i=-4;i<=4;i++){
+      const y=h*(palace?0.46:straw?0.49:icon===2?0.32:0.38)-i*i*h*0.004+Math.sin(i*17+site.id)*0.54;
+      ctx.beginPath();ctx.moveTo(w*(i-0.42)*0.098,y);
+      ctx.quadraticCurveTo(w*i*0.098,y+1,w*(i+0.43)*0.098,y);ctx.stroke();
+    }
+  }
+  if((site.kind==='straw'||site.kind==='tile')&&now.hour>5&&now.hour<8){
+    const dawn=Math.sin((now.hour-5)*Math.PI/3);
+    const side=site.id%2?1:-1;
+    ctx.fillStyle='#5e4437';
+    ctx.fillRect(side*w*0.31-1.5,h*0.12,3,h*0.14);
+    for(let i=0;i<6;i++){
+      const p=(t*0.26+i/6)%1;
+      ctx.globalAlpha=dawn*(1-p)*0.42;
+      ctx.fillStyle='#e6dfd4';ctx.beginPath();
+      ctx.ellipse(side*w*0.31+12*p+Math.sin(p*7-t)*p*4,h*0.12-p*37,1.5+5*p,2+4*p,0,0,Math.PI*2);ctx.fill();
+    }
+  }
+  const damage=1-site.hp/config.buildingHP[site.kind];
+  if(damage>0.22){
+    ctx.globalAlpha=Math.min(0.95,(damage-0.22)*1.7);
+    ctx.strokeStyle='#392822';ctx.lineWidth=1.35;
+    for(const side of damage>0.62?[-1,1]:[site.id%2?1:-1]){
+      const a=side*w*0.24;
+      ctx.beginPath();ctx.moveTo(a,h*0.48);ctx.lineTo(a-3,h*0.61);
+      ctx.lineTo(a+1,h*0.65);ctx.lineTo(a-3,h*0.84);ctx.stroke();
+      for(let i=0;i<5;i++)ctx.fillRect(a+side*i*3,h-2-i%3,4,2+i%3);
+    }
+  }
+  ctx.restore();
+}
+function constructionDebris(site,x,w){
+  // Tie the debris to work progress, so it stops when the builder leaves.
+  if(!site.progress||!battle.residents.some(r=>r.activity===site.work&&Math.abs(r.x-x)<11))return;
+  ctx.save();
+  for(let i=0;i<12;i++){
+    const p=(site.progress*8+i*0.381)%1;
+    const dx=(i%2?1:-1)*(w*(0.08+i%4*0.06)+p*12);
+    ctx.globalAlpha=Math.sin(p*Math.PI)*(i<7?0.38:0.95);
+    if(i<7){
+      ctx.fillStyle='#d6b996';ctx.beginPath();
+      ctx.ellipse(x+dx,height-3-p*10,3+5*p,2+4*p,0,0,Math.PI*2);ctx.fill();
+    }else{
+      ctx.fillStyle=i%2?'#b87c42':'#795035';
+      ctx.fillRect(x+dx,height-3-4*p*(1-p)*(9+i),3,1.6);
+    }
+  }
+  ctx.restore();
+}
+function drawVillage(now) {
   const s=battle.spacing();
+  const besiegedSites=new Set(battle.monsters.filter(m=>m.attacking && m.rival===null).map(m=>m.target));
   for (const site of battle.sites) {
     const x=battle.siteX(site.id), hall=site.kind==='hall';
     const icon=hall ? (battle.level()===4?6:battle.level()>=2?5:4) : {straw:0,tile:1,market:2,school:3}[site.kind];
@@ -90,7 +190,7 @@ function drawVillage() {
     const p=site.progress;
     const recovering=battle.phase==='rebuilding' && !site.hp;
     const ruinRatio=recovering?battle.ruinHealth(site)/(config.buildingHP[site.kind]*config.ruinHealthRatio):1;
-    const besieged=battle.monsters.some(m=>m.target===site.id && m.attacking && m.rival===null);
+    const besieged=besiegedSites.has(site.id);
     if (!site.hp && site.work!=='build') {
       const fraction=(site.work==='clear'?1-p:1)*(0.35+0.65*ruinRatio);
       if(atlas?.naturalWidth) sprite(7,x,height,h*0.78*fraction,site.id%2?-1:1,w*fraction);
@@ -102,6 +202,7 @@ function drawVillage() {
       const shake=hit ? hit.dir*2*Math.cos(hit.age*48)*(1-hit.age/0.24) : 0;
       if(atlas?.naturalWidth) sprite(icon,x+shake,height,h,1,w);
       else drawBuilding(x,Math.min(60,w),h,hall);
+      if(now)houseDetails(site,icon,x+shake,top,now);
     }
     if(site.work && site.work!=='clear') {
       const frameHeight=(height-top)*(0.2+p*0.8);
@@ -119,19 +220,12 @@ function drawVillage() {
     const ratio=recovering?ruinRatio:site.hp/config.buildingHP[site.kind];
     const y=Math.min(top-8,height-54);
     if (besieged) {
-      const label=t('attacked');
-      ctx.font='bold 11px "Malgun Gothic",sans-serif';
-      const labelWidth=Math.max(44,ctx.measureText(label).width+8);
-      const labelY=y-(site.work?38:18);
-      ctx.fillStyle='#892e22';ctx.fillRect(x-labelWidth/2,labelY,labelWidth,16);
-      ctx.fillStyle='#fff3d5';
-      ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(label,x,labelY+8);
+      ctx.fillStyle='#292824';ctx.fillRect(x-bar/2-1,y-1,bar+2,6);
+      ctx.fillStyle='#e06951';ctx.fillRect(x-bar/2,y,bar*ratio,4);
     }
-    ctx.fillStyle='#292824';ctx.fillRect(x-bar/2-1,y-1,bar+2,6);
-    ctx.fillStyle=besieged || ratio<0.3?'#e06951':ratio<0.65?'#edb454':'#8ac599';
-    ctx.fillRect(x-bar/2,y,bar*ratio,4);
     if(site.work) {
-      ctx.fillStyle='#ffcd71';ctx.fillRect(x-bar/2,y+6,bar*p,3);
+      constructionDebris(site,x,w);
+      ctx.fillStyle='#ffcd71';ctx.fillRect(x-bar/2,y+(besieged?6:0),bar*p,3);
       ctx.font='11px "Malgun Gothic",sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
       const label=t(site.work)+' '+Math.floor(p*100)+'%';
       const labelWidth=Math.max(80,ctx.measureText(label).width+8);
@@ -160,13 +254,17 @@ function drawMonster(monster) {
   const tilt=d*(thrust*0.19-flinch*0.16);
   const x = Math.round(cx - size / 2);
   const y = Math.round(-size + height * progress-Math.max(0,thrust)*5-flinch*2);
+  // Only a monster engaged in a duel is receiving a resident's counterattacks.
+  const underAttack=monster.attacking && monster.rival!==null;
   if (atlas?.naturalWidth) {
     sprite(15,cx,y+size,size,d,Infinity,tilt);
     ctx.font = 'bold 13px "Malgun Gothic", sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#312421';
     ctx.fillText(monster.glyph,cx+d+tilt*11,y+size*0.69);
-    ctx.fillStyle = '#482e2e'; ctx.fillRect(x,y-4,size,3);
-    ctx.fillStyle = '#ed8b67'; ctx.fillRect(x,y-4,size*monster.hp/monster.maxHp,3);
+    if(underAttack) {
+      ctx.fillStyle = '#482e2e'; ctx.fillRect(x,y-4,size,3);
+      ctx.fillStyle = '#ed8b67'; ctx.fillRect(x,y-4,size*monster.hp/monster.maxHp,3);
+    }
     return;
   }
   ctx.fillStyle = monster.color;
@@ -179,10 +277,12 @@ function drawMonster(monster) {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#fff3d8';
   ctx.fillText(monster.glyph, cx, y + size / 2);
-  ctx.fillStyle = 'rgba(24, 23, 26, 0.9)';
-  ctx.fillRect(x, y - 7, size, 4);
-  ctx.fillStyle = '#e88c77';
-  ctx.fillRect(x, y - 7, size * Math.max(0, monster.hp / monster.maxHp), 4);
+  if(underAttack) {
+    ctx.fillStyle = 'rgba(24, 23, 26, 0.9)';
+    ctx.fillRect(x, y - 7, size, 4);
+    ctx.fillStyle = '#e88c77';
+    ctx.fillRect(x, y - 7, size * Math.max(0, monster.hp / monster.maxHp), 4);
+  }
 }
 function drawPalanquin(king) {
   const p=king.ride.progress;
@@ -288,8 +388,8 @@ function drawResident(resident) {
     const running=resident.activity==='flee' && resident.moving;
     const bob = resident.moving ? Math.abs(Math.sin(resident.walkPhase*10))*(running?4:2) : 0;
     const cornered=resident.activity==='flee' && !running;
-    const lean=resident.activity==='warn'?0.07*Math.sin(resident.signal*10):
-      cornered?-0.12+0.055*Math.sin(resident.walkPhase*13):0;
+    const lean=resident.activity==='warn'?0.025*Math.sin(resident.signal*4):
+      cornered?-0.09:0;
     const bottom=height-bob-flinch*2;
     sprite(icon,x,bottom,icon===14?49:icon===13?45:40,d,Infinity,d*(running?0.17:thrust*0.13-flinch*0.16+lean));
     if(resident.role==='noble' || resident.activity==='warn') drawFan(resident,x,bottom,thrust);
@@ -383,18 +483,42 @@ function updateInfo() {
 }
 function draw() {
   ctx.clearRect(0, 0, width, height);
+  scenery.sync(battle.town.layoutSeed,width);
+  const now=life?.state();
+  if(now)scenery.setSeason(now.season,now.progress);
   drawFloor();
-  drawVillage();
+  scenery.drawBackground(ctx,natureTexture,height,battle);
+  function drawBuildings(){
+    if(now)skyLayer.draw(ctx,now.weather,width,height,life.time,true);
+    drawVillage(now);
+    scenery.drawWell(ctx,natureTexture,height,battle);
+    if(now?.night>0){
+      ctx.save();ctx.globalCompositeOperation='source-atop';
+      ctx.fillStyle='rgba(19,34,74,'+(0.45*now.night)+')';
+      ctx.fillRect(0,0,width,height);ctx.restore();
+    }
+  }
+  if(!now)drawBuildings();
+  else{
+    villageLife.paint(ctx,lifeAtlas,life,now,width,height,battle,scenery.fixturePositions(battle),workAtlas,drawBuildings);
+    globalThis.villageAmbient?.update(active&&soundEnabled&&!document.hidden,now,battle,width,life.herd,scenery.animals,volumes);
+  }
   for (const corpse of battle.corpses) drawCorpse(corpse);
   // Keep both combatants visible in front of bystanders and passing raiders.
   for (const monster of battle.monsters) if(monster.rival===null) drawMonster(monster);
+  scenery.drawAnimals(ctx,natureTexture,height);
+  scenery.drawChildren(ctx,height,childAtlas);
   for (const resident of battle.residents) if(!resident.attacking) drawResident(resident);
   for (const monster of battle.monsters) if(monster.rival!==null) drawMonster(monster);
   for (const resident of battle.residents) if(resident.attacking) drawResident(resident);
   for (const resident of battle.residents) if(resident.ride) drawPalanquin(resident);
   for (const impact of battle.impacts) drawImpact(impact);
+  if(!now||(now.season!==3&&now.weather==='clear'))scenery.drawWeather(ctx,height);
+  if(now)skyLayer.draw(ctx,now.weather,width,height,life.time,false);
+  bgmPlayer?.update(active&&!document.hidden,bgmOptions);
   updateInfo();
 }
+function setScenerySeason(index){life?.preview(index);scenery.setSeason(index);draw();}
 function resize() {
   width = Math.max(1, window.innerWidth);
   height = Math.min(config.overlayHeight,window.innerHeight);
@@ -414,10 +538,14 @@ function animate(now) {
   if (!active || document.hidden) { lastFrame = null; return; }
   if (lastFrame === null) lastFrame = now;
   const elapsed = now - lastFrame;
-  const fps = battle.isBusy() ? config.framesPerSecond : config.strollFPS;
+  const fps = battle.isBusy() || skyLayer?.raining ? config.framesPerSecond : config.strollFPS;
   if (elapsed >= 1000 / fps - 1) {
     lastFrame = now;
-    battle.step(Math.min(0.25, elapsed / 1000));
+    const dt=Math.min(0.25,elapsed/1000);
+    battle.step(dt);
+    scenery.sync(battle.town.layoutSeed,width);
+    life?.advance(dt,width,battle);
+    scenery.advance(dt,battle,life?.state().night);
     publishState(now);
     draw();
   }
@@ -433,8 +561,9 @@ function resume() { active = true; draw(); schedule(); }
 function spawn(letter) { if (active && !document.hidden) { battle.spawn(letter); schedule(); } }
 function clear() { haltAnimation(); battle.reset(); publishState(0, true); draw(); schedule(); }
 window.addEventListener('resize', resize);
+window.addEventListener('pagehide',()=>bgmPlayer?.dispose());
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) haltAnimation();
+  if (document.hidden) {haltAnimation();globalThis.villageAmbient?.stop();bgmPlayer?.stop();}
   else resize();
 });
 function setLanguage(code){
@@ -445,6 +574,16 @@ function setLanguage(code){
   draw();
 }
 window.village.onLanguage(setLanguage);
+window.village.onWorld?.(options=>{
+  life?.configure(options.realtime!==false,options.sky);
+  volumes=options.volumes||{};
+  soundEnabled=options.sound===true;
+  bgmOptions=options;
+  draw();
+});
+window.village.onOpacity?.(value=>{
+  if (Number.isFinite(value) && value>=0.28 && value<=1) canvas.style.opacity=String(value);
+});
 window.village.onInfoToggle(enabled=>{
   infoEnabled=enabled;
   lastInfo=null;

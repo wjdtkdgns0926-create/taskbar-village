@@ -1,6 +1,6 @@
 {
   "name": "taskbar-village",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Taskbar Village - desktop overlay technical prototype",
   "main": "src/main.js",

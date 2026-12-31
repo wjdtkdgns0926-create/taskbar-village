@@ -1,9 +1,14 @@
 'use strict';
 const fs=require('node:fs');
 const path=require('node:path');
-const STARTUP_NAME='GlyphInvasion';
+const STARTUP_NAMES=Object.freeze({
+  standalone:'GlyphInvasion',
+  steam:'GlyphInvasionSteam',
+  stove:'GlyphInvasionSTOVE'
+});
 function createStartupSettings(app, executable, platform=process.platform, channel='standalone'){
-  const available=platform==='win32' && app.isPackaged && channel==='standalone';
+  const name=Object.hasOwn(STARTUP_NAMES,channel)?STARTUP_NAMES[channel]:null;
+  const available=platform==='win32' && app.isPackaged && !!name;
   const options={path:executable,args:['--autostart']};
   function load(){
     if(!available) return false;
@@ -12,7 +17,7 @@ function createStartupSettings(app, executable, platform=process.platform, chann
   }
   return {available,load,set(enabled){
     if(!available) return false;
-    app.setLoginItemSettings({...options,name:STARTUP_NAME,openAtLogin:!!enabled,enabled:!!enabled});
+    app.setLoginItemSettings({...options,name,openAtLogin:!!enabled,enabled:!!enabled});
     return load()===!!enabled;
   }};
 }

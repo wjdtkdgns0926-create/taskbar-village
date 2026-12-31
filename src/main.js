@@ -7,10 +7,12 @@ const { createTownSave } = require('./town-save');
 const { normalizeTown } = require('./town-state');
 const config = require('./config');
 const i18n=require('./i18n');
+const bgm=require('./renderer/bgm');
 const {createLanguageSettings}=require('./language-settings');
 const {createStartupSettings,createConsentSettings}=require('./startup-settings');
 const {releaseChannel}=require('./release-channel');
 const {createRawInputSignal}=require('./raw-input-signal');
+const {modes:opacityModes,pointInBounds,createOverlayOpacity,createOpacitySettings}=require('./overlay-opacity');
 
 let overlay, tray, capture, practice, info;
 let paused = true;
@@ -25,6 +27,12 @@ let dirty = false, saveFailed = false;
 // Keep the storage identity stable so a display name change preserves saves.
 let language='ko', languageSettings;
 let startupSettings;
+let world={realtime:true,sound:false,localWeather:false,...bgm.normalize()};
+let sky=null,weatherInfo='',weatherStatus='off';
+const cities=['Seoul','Incheon','Suwon','Chuncheon','Gangneung','Daejeon','Sejong','Cheongju','Daegu','Gwangju','Jeonju','Busan','Ulsan','Changwon','Jeju'];
+const cityNames='서울 인천 수원 춘천 강릉 대전 세종 청주 대구 광주 전주 부산 울산 창원 제주'.split(' ');
+const channels=['master','nature','animals','combat','work'];
+const levels=[0,25,50,75,100];
 const t=key=>i18n.t(language,key);
 function changeLanguage(code){
   language=i18n.normalize(code);
@@ -44,6 +52,33 @@ function send(channel, ...args) {
     // In particular, 'spawn' carries no arguments.
     overlay.webContents.send(channel, ...args);
   }
+}
+
+const opacityController=createOverlayOpacity(value=>send('overlay-opacity',value));
+let opacitySettings, opacityTimer=null;
+function refreshOpacity() {
+  if (!overlay || overlay.isDestroyed() || hidden || locked || suspended || quitting) return;
+  opacityController.setPointerInside(pointInBounds(screen.getCursorScreenPoint(),overlay.getBounds()));
+}
+function syncOpacityWatch() {
+  if (!overlay || overlay.isDestroyed() || hidden || locked || suspended || quitting || opacityController.mode!=='auto') {
+    clearInterval(opacityTimer); opacityTimer=null;
+    opacityController.reset();
+    return;
+  }
+  if (paused) opacityController.clearInput();
+  refreshOpacity();
+  if (opacityTimer===null) opacityTimer=setInterval(refreshOpacity,100);
+}
+function changeOpacityMode(mode) {
+  opacityController.setMode(mode);
+  syncOpacityWatch();
+  updateTray();
+  if (!opacitySettings.save(mode)) dialog.showErrorBox(t('title'),t('saveFailed'));
+}
+function onInputSignal() {
+  opacityController.noteInput();
+  send('spawn');
 }
 
 function flushSave() {
@@ -79,6 +114,8 @@ ipcMain.on('village-final-state', (event, value) => { if (quitting && acceptTown
 
 function quitOnHookError() {
   quitting = true;
+  syncWeather();
+  syncOpacityWatch();
   flushSave();
   // Avoid logging native events or printing error details.
   dialog.showErrorBox(t('title'), t('hookError'));
@@ -86,6 +123,7 @@ function quitOnHookError() {
 }
 
 function syncCapture() {
+  syncWeather();
   if (!capture || quitting) return;
   try {
     if (paused || hidden || locked || suspended) {
@@ -99,6 +137,7 @@ function syncCapture() {
   } catch {
     quitOnHookError();
   }
+  syncOpacityWatch();
   updateTray();
 }
 
@@ -155,7 +194,10 @@ function openPractice() {
 ipcMain.on('practice-input',(event,letter)=>{
   if (!practice?.isFocused() || event.sender!==practice.webContents ||
       paused || locked || hidden || suspended || quitting) return;
-  if (typeof letter==='string' && /^[^\s\p{C}]$/u.test(letter)) send('practice-letter',letter);
+  if (typeof letter==='string' && /^[^\s\p{C}]$/u.test(letter)) {
+    opacityController.noteInput();
+    send('practice-letter',letter);
+  }
 });
 
 function openInfo() {
@@ -194,6 +236,39 @@ ipcMain.on('info-state',(event,data)=>{
   }
 });
 
+function publishWorld(){send('world-options',{...world,sky});}
+const enableWeather=require('./local-weather').createWeather((value,area,status)=>{
+  weatherStatus=status.state;
+  weatherInfo=value?[area,({rain:"🌧",shower:"⛈",clear:"☀",fog:"🌫",snow:"❄",blizzard:"🌨"})[value],new Date(status.at).toTimeString().slice(0,5)].join(" "):"";
+  sky=value;
+  publishWorld();
+  updateTray();
+});
+function syncWeather(){
+  enableWeather(world.realtime&&world.localWeather&&!paused&&!hidden&&!locked&&!suspended&&!quitting,world.city);
+}
+function setWorld(key,value){
+  // Explicitly choosing real time or a weather location also opts in to
+  // local weather. Keep the separate checkbox for offline/clock-only use.
+  const weatherSelection=(key==='realtime'&&value===true)||(key==='city'&&world.realtime);
+  const same=(key==='city'&&(world.city||'')===value)||world[key]===value;
+  if(same&&(!weatherSelection||world.localWeather)){
+    if(weatherSelection)enableWeather.refresh();
+    return;
+  }
+  if(key==='city'||key==='localWeather'||key==='realtime'){sky=null;weatherInfo='';weatherStatus='off';}
+  world[key]=value;
+  if(weatherSelection)world.localWeather=true;
+  syncWeather();
+  publishWorld();
+  const fs=require('node:fs');
+  const file=path.join(app.getPath('userData'),'world.json');
+  try{
+    fs.writeFileSync(file+'.tmp',JSON.stringify(world));
+    fs.renameSync(file+'.tmp',file);
+  }catch{dialog.showErrorBox(t('title'),t('saveFailed'));}
+  updateTray();
+}
 function updateTray() {
   if (!tray || quitting) return;
   let startupEnabled=false;
@@ -206,6 +281,30 @@ function updateTray() {
     { label:t('language'),submenu:Object.entries(i18n.languages).map(([code,label])=>({
       label,type:'radio',checked:language===code,click:()=>changeLanguage(code)
     })) },
+    { label:t('opacity'),submenu:opacityModes.map(mode=>({
+      label:t('opacity_'+mode),type:'radio',checked:opacityController.mode===mode,click:()=>changeOpacityMode(mode)
+    })) },
+    {label:t('worldTime'),submenu:[true,false].map(real=>({
+      label:t(real?'realTimeWeather':'fastTime'),type:'radio',checked:world.realtime===real,click:()=>setWorld('realtime',real)
+    }))},
+    {label:t('weatherProvider')+(world.localWeather&&world.realtime?({loading:' — '+t('weatherLoading'),cached:' — '+t('weatherCached'),failed:' — '+t('weatherUnavailable'),off:' — '+t('simulated')}[weatherStatus]||''):''),
+      type:'checkbox',enabled:world.realtime,checked:world.localWeather&&world.realtime,
+      click:item=>setWorld('localWeather',item.checked)},
+    {label:t('area')+(weatherInfo?' · '+weatherInfo:''),enabled:world.realtime,submenu:['',...cities].map((city,i)=>({
+      label:city?(language==='ko'?cityNames[i-1]:city):t('weatherAuto'),type:'radio',checked:(world.city||'')===city,
+      click:()=>setWorld('city',city)
+    }))},
+    {label:t('weatherRefresh'),enabled:world.realtime&&world.localWeather&&weatherStatus!=='loading'&&!paused&&!hidden,click:()=>enableWeather.refresh()},
+    {label:t('volume'),submenu:channels.map(key=>({label:t('vol_'+key),submenu:levels.map(n=>({
+      label:n+'%',type:'radio',checked:(world.volumes?.[key]??100)===n,
+      click:()=>setWorld('volumes',{...world.volumes,[key]:n})
+    }))}))},
+    {label:t('ambient'),type:'checkbox',checked:world.sound,click:item=>setWorld('sound',item.checked)},
+    {label:t('bgm'),submenu:[
+      {label:t('bgm_enabled'),type:'checkbox',checked:world.bgmEnabled,click:item=>setWorld('bgmEnabled',item.checked)},
+      {label:t('bgm_track'),submenu:Object.entries(bgm.tracks).map(([id,track])=>({label:t(track.key),type:'radio',checked:world.bgmTrack===id,click:()=>setWorld('bgmTrack',id)}))},
+      {label:t('bgm_volume'),submenu:bgm.levels.map(n=>({label:n+'%',type:'radio',checked:world.bgmVolume===n,click:()=>setWorld('bgmVolume',n)}))}
+    ]},
     ...(startupSettings?.available?[{label:t('startup'),type:'checkbox',checked:startupEnabled,click:item=>{
       try {if(!startupSettings.set(item.checked)) throw new Error('startup setting');}
       catch {dialog.showErrorBox(t('title'),t('startupError'));}
@@ -253,6 +352,13 @@ async function start() {
   const consentSettings=createConsentSettings(app.getPath('userData'),channel);
   languageSettings=createLanguageSettings(app.getPath('userData'));
   language=languageSettings.load('ko');
+  try{
+    const saved=JSON.parse(require('node:fs').readFileSync(path.join(app.getPath('userData'),'world.json'),'utf8'));
+    world={realtime:saved.realtime!==false,sound:saved.sound===true,localWeather:saved.localWeather===true,...bgm.normalize(saved),
+      city:cities.includes(saved.city)?saved.city:'',
+      volumes:Object.fromEntries(channels.map(k=>[k,levels.includes(saved.volumes?.[k])?saved.volumes[k]:100]))};
+  }catch{ /* First launch or unreadable preferences. */ }
+  opacitySettings=createOpacitySettings(app.getPath('userData'));
   // Deny external web requests and navigation. Local HTML/JS/CSS only.
   session.defaultSession.webRequest.onBeforeRequest(
     { urls: ['<all_urls>'] },
@@ -285,11 +391,11 @@ async function start() {
 
   // No input adapter is loaded or started before explicit consent.
   if(channel==='steam' || channel==='stove') {
-    capture=createRawInputSignal(path.join(process.resourcesPath,'input','GlyphInputSignal.exe'),()=>send('spawn'),quitOnHookError);
+    capture=createRawInputSignal(path.join(process.resourcesPath,'input','GlyphInputSignal.exe'),onInputSignal,quitOnHookError);
   } else {
     const { createInputSignal } = require('./input-signal');
     const { uIOhook } = require('uiohook-napi');
-    capture=createInputSignal(uIOhook,()=>send('spawn'));
+    capture=createInputSignal(uIOhook,onInputSignal);
   }
 
   overlay = new BrowserWindow({
@@ -314,6 +420,7 @@ async function start() {
       sandbox: true,
       devTools: false,
       spellcheck: false,
+      autoplayPolicy: 'no-user-gesture-required',
       backgroundThrottling: true
     }
   });
@@ -324,6 +431,8 @@ async function start() {
   overlay.on('closed', () => { overlay = null; app.quit(); });
 
   await overlay.loadFile(path.join(__dirname, 'renderer', 'index.html'),{query:{lang:language}});
+  opacityController.setMode(opacitySettings.load());
+  publishWorld();
   send('village-restore', latestTown);
   tray = new Tray(makeTrayIcon());
   tray.on('right-click',updateTray);
@@ -353,6 +462,8 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   if (quitting) return;
   quitting = true;
+  syncWeather();
+  syncOpacityWatch();
   try { capture?.stop(); } catch { finishQuit(); return; }
   if (!overlay || overlay.isDestroyed() || overlay.webContents.isDestroyed() || overlay.webContents.isCrashed()) { finishQuit(); return; }
   send('battle-pause');

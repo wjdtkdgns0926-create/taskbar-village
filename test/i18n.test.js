@@ -71,11 +71,13 @@ test('tray language menu exposes all variants and broadcasts the selection to op
   let template;
   const windowMock={isDestroyed:()=>false,webContents:{send:(...args)=>sent.push(args)}};
   const context=vm.createContext({
-    i18n:require('../src/i18n'),overlay:windowMock,practice:windowMock,info:windowMock,
+    i18n:require('../src/i18n'),bgm:require('../src/renderer/bgm'),overlay:windowMock,practice:windowMock,info:windowMock,
     tray:{setToolTip(){},setContextMenu(value){template=value;}},
     Menu:{buildFromTemplate:value=>value},quitting:false,capture:{running:true},
     hidden:false,paused:false,saveFailed:false,openPractice(){},
-    settings:{save:code=>(saved.push(code),true)}
+    settings:{save:code=>(saved.push(code),true)},
+    opacityModes:require('../src/overlay-opacity').modes,
+    opacityController:{mode:'auto'},changeOpacityMode(){}
   });
   vm.runInContext(selection+menu+';languageSettings=settings;updateTray();',context);
   const menuFor=()=>template.find(item=>item.submenu);

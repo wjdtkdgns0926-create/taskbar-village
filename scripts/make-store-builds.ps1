@@ -41,7 +41,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Raw input adapter compilation failed.' }
     & node (Join-Path $PSScriptRoot 'make-icon.js') (Join-Path $common 'GlyphInvasion.ico')
     if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed.' }
-    Copy-Item -LiteralPath (Join-Path $root 'docs\store-privacy.txt'),(Join-Path $root 'docs\store-third-party-notices.txt') -Destination $common
+    Copy-Item -LiteralPath (Join-Path $root 'store-preparation\release\store-privacy.txt'),(Join-Path $root 'store-preparation\release\store-third-party-notices.txt') -Destination $common
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     foreach($channel in @('steam','stove')) {
         $label=if($channel -eq 'steam'){'Steam'}else{'STOVE'}

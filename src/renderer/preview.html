@@ -24,6 +24,18 @@ canvas{display:block;width:100%;height:min(300px,100vh);background:linear-gradie
 <button data-i18n="palaceRaid" onclick="showPalaceRaid()">궁궐 방어와 양반 대피</button>
 <button data-i18n="rebuildDemo" onclick="showTown(3,0,0.001);for(let i=0;i<32;i++) demo.spawn()">폐허와 재건</button>
 <input id="letters" autocomplete="off" data-i18n-placeholder="inputPlaceholder" placeholder="글자를 입력해 보세요" style="padding:10px;border-radius:6px;border:0">
+<br><button data-i18n="spring" onclick="setScenerySeason(0)">봄</button><button data-i18n="summer" onclick="setScenerySeason(1)">여름</button>
+<button data-i18n="autumn" onclick="setScenerySeason(2)">가을</button><button data-i18n="winter" onclick="setScenerySeason(3)">겨울</button>
+<br><button data-i18n="realTime" onclick="life.configure(true);draw()">현실 시간과 계절</button>
+<button onclick="life.preview(0,21,'fog');draw()">안개 · 야간 순찰</button>
+<button onclick="life.preview(1,41,'shower');draw()">단오 · 소나기</button>
+<button onclick="life.preview(2,41,'clear');draw()">추석</button>
+<button onclick="life.preview(3,41,'snow');draw()">설날</button>
+<button onclick="life.preview(3,21,'blizzard');draw()">눈보라</button>
+<button onclick="life.preview(1,0,'rain');draw()">비</button>
+<button onclick="life.preview(3,0,'snow');draw()">눈</button>
+<button onclick="life.preview(life.state().season,0,'clear');draw()">맑음</button>
+<button data-i18n="ambient" onclick="soundEnabled=!soundEnabled;draw()">마을 환경음</button>
 </nav>
 <canvas id="village"></canvas>
 <section class="town-info" id="panel" hidden>
@@ -113,8 +125,8 @@ function showDuel(){
 }
 window.practice={letter:char=>demo.spawn(char)};
 </script>
-<script src="../config.js"></script><script src="../town-state.js"></script><script src="../battle.js"></script>
-<script src="renderer.js"></script><script src="practice.js"></script><script>
+<script src="../config.js"></script><script src="../town-state.js"></script><script src="../refuge.js"></script><script src="../battle.js"></script>
+<script src="scenery.js"></script><script src="street.js"></script><script src="life.js"></script><script src="ambient.js"></script><script src="renderer.js"></script><script src="practice.js"></script><script>
 for(const [code,label] of Object.entries(villageI18n.languages)){
   const option=document.createElement('option');option.value=code;option.textContent=label;
   document.getElementById('languagePicker').appendChild(option);

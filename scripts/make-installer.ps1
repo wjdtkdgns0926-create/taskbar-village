@@ -10,6 +10,7 @@ $appResources = Join-Path $app 'resources\app'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $csc = Join-Path $framework 'csc.exe'
 $version = (Get-Content -Raw (Join-Path $root 'package.json') | ConvertFrom-Json).version
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric major.minor.patch version.' }
 $output = Join-Path $dist "GlyphInvasion-Setup-$version-win-x64.exe"
 if (!(Test-Path -LiteralPath $csc)) { throw '.NET Framework C# compiler not found.' }
 if ((& node -p 'process.arch') -ne 'x64') { throw 'Build requires x64 Node.js and Electron.' }
@@ -31,8 +32,10 @@ try {
     & node (Join-Path $PSScriptRoot 'make-icon.js') $icon
     if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed.' }
     $source = Join-Path $PSScriptRoot 'WindowsSetup.cs'
+    $versionSource = Join-Path $build 'SetupVersion.cs'
+    [IO.File]::WriteAllText($versionSource,('[assembly: System.Reflection.AssemblyVersion("' + $version + '.0")]'),[Text.Encoding]::ASCII)
     $common = @('/nologo','/target:winexe','/platform:x64','/optimize+','/codepage:65001',"/win32icon:$icon",'/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:Microsoft.CSharp.dll',"/reference:$framework\System.IO.Compression.dll","/reference:$framework\System.IO.Compression.FileSystem.dll")
-    & $csc @common '/define:UNINSTALLER' "/out:$stage\Uninstall.exe" $source
+    & $csc @common '/define:UNINSTALLER' "/out:$stage\Uninstall.exe" $source $versionSource
     if ($LASTEXITCODE -ne 0) { throw 'Uninstaller compilation failed.' }
     Write-Host 'Compressing offline Windows package...'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -40,7 +43,7 @@ try {
     [IO.Compression.ZipFile]::CreateFromDirectory($stage,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
     Write-Host 'Compiling setup executable...'
     $tempSetup = Join-Path $build 'Setup.exe'
-    & $csc @common "/resource:$zip,payload.zip" "/out:$tempSetup" $source
+    & $csc @common "/resource:$zip,payload.zip" "/out:$tempSetup" $source $versionSource
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
     Copy-Item -LiteralPath $tempSetup -Destination $output -Force
     $sha = [Security.Cryptography.SHA256]::Create()

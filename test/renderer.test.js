@@ -8,28 +8,31 @@ const vm = require('node:vm');
 const config = require('../src/config');
 const villageI18n=require('../src/i18n');
 const { createBattle } = require('../src/battle');
+const villageScenery = require('../src/renderer/scenery');
 
 function setup(withAtlas=false) {
-  const fills = [], labels = [], saves = [], finalSaves = [], info=[];
+  const fills = [], painted = [], labels = [], saves = [], finalSaves = [], info=[];
   const rotations=[];
   const handlers = {};
   const waiting = new Map();
   let nextFrame = 1;
   const canvas = {
+    style: {},
     getContext: () => ({
-      clearRect: () => { fills.length = 0; labels.length = 0; },
-      fillRect: (...args) => fills.push(args),
+      clearRect: () => { fills.length = 0; painted.length = 0; labels.length = 0; },
+      fillRect(...args) { fills.push(args); painted.push({color:this.fillStyle,rect:args}); },
       fillText: (text) => labels.push(text),
       measureText: (text) => ({ width: text.length * 8 }),
       strokeRect() {}, setTransform() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
-      save() {}, restore() {}, translate() {}, scale() {}, quadraticCurveTo() {}, closePath() {}, fill() {},
-      drawImage() {}, rotate(angle) { rotations.push(angle); }
+      save() {}, restore() {}, translate() {}, scale() {}, quadraticCurveTo() {}, closePath() {}, fill() {}, ellipse() {},
+      rect(){},clip(){},drawImage() {}, rotate(angle) { rotations.push(angle); },createRadialGradient(){return {addColorStop(){}};}
     })
   };
   const document = { hidden: false, documentElement:{},querySelectorAll:()=>[], getElementById: () => canvas, addEventListener() {} };
   const window = { innerWidth: 1000, innerHeight: 300, devicePixelRatio: 1.5, addEventListener() {}, village: {
     onSpawn: (callback) => { handlers.spawn = callback; },
     onLanguage: (callback) => {handlers.language=callback;},
+    onOpacity: (callback) => {handlers.opacity=callback;},
     onInfoToggle: (callback) => { handlers.info=callback; },
     showInfo: data => info.push(data),
     onClear: (callback) => { handlers.clear = callback; },
@@ -41,20 +44,34 @@ function setup(withAtlas=false) {
   } };
   let battle;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/renderer/renderer.js'), 'utf8'), {
-    Image: withAtlas ? class { naturalWidth=1260; } : undefined,
+    Image: withAtlas ? class { naturalWidth=1260; naturalHeight=1247; } : undefined,
     villageConfig: config,
     villageI18n,
+    villageScenery,
+    villageLife:require('../src/renderer/life'),
     createVillageBattle: (c, w) => (battle = createBattle(c, w, () => 0.5)),
     document, window,
     requestAnimationFrame: (callback) => { const id = nextFrame++; waiting.set(id, callback); return id; },
     cancelAnimationFrame: (id) => waiting.delete(id)
   });
   handlers.resume();
-  return { fills, labels, canvas, handlers, waiting, battle, saves, finalSaves, rotations, info, document, tick(now) {
+  return { fills, painted, labels, canvas, handlers, waiting, battle, saves, finalSaves, rotations, info, document, tick(now) {
     const first = waiting.entries().next().value;
     if (first) { waiting.delete(first[0]); first[1](now); }
   } };
 }
+
+test('overlay opacity changes only the canvas presentation, not simulation or state',()=>{
+  const scene=setup(true);
+  const before=scene.battle.snapshot();
+  for(const value of [0.48,0.28,0.42,1]){
+    scene.handlers.opacity(value);
+    assert.equal(scene.canvas.style.opacity,String(value));
+    assert.deepEqual(scene.battle.snapshot(),before);
+  }
+  for(const invalid of [NaN,0,2,'0.28',null]) scene.handlers.opacity(invalid);
+  assert.equal(scene.canvas.style.opacity,'1');
+});
 
 test('info starts off, publishes only changes and reopens at the current hall even when paused',()=>{
   const scene=setup(true);
@@ -188,13 +205,58 @@ test('sprite animation shows siege, claw and counter without marking a defended 
     for(const i of b.impacts) effects.add(i.kind);
     if(b.monsters.length && monster.attacking){
       assert.ok(labels.includes('격'));
-      assert.equal(labels.includes('공격 중'),monster.rival===null);
+      assert.ok(!labels.includes('공격 중'));
+      assert.equal(scene.painted.some(p=>p.color==='#292824'),monster.rival===null);
+      assert.equal(scene.painted.some(p=>p.color==='#482e2e'),monster.rival!==null);
     }
   }
   assert.deepEqual([...effects],['siege','claw','counter']);
   assert.ok(rotations.some(a=>a>0.06) && rotations.some(a=>a< -0.06));
   assert.equal(b.monsters.length,0);
 });
+
+for(const withAtlas of [true,false]) {
+  test(`health bars appear only for actively attacked targets (${withAtlas?'sprites':'fallback'})`,()=>{
+    const scene=setup(withAtlas);
+    const {battle:b,handlers,painted,labels}=scene;
+    handlers.restore({houses:3,materials:0,health:360,deaths:0,layoutSeed:42});
+    const site=b.sites[0];
+    site.hp=config.buildingHP[site.kind]/2;
+    const m=b.spawn('A'), other=b.spawn('B');
+    m.hp=m.maxHp/2;
+    const buildingBars=()=>painted.filter(p=>p.color==='#292824');
+    const monsterBars=()=>painted.filter(p=>p.color===(withAtlas?'#482e2e':'rgba(24, 23, 26, 0.9)'));
+    const draw=()=>handlers.pause();
+    draw();
+    assert.equal(buildingBars().length,0);
+    assert.equal(monsterBars().length,0);
+    Object.assign(m,{fall:config.fallSeconds,target:site.id,attacking:false,rival:null});
+    draw();
+    assert.equal(buildingBars().length,0);
+    assert.equal(monsterBars().length,0);
+    m.attacking=true;
+    draw();
+    assert.equal(buildingBars().length,1);
+    assert.equal(buildingBars()[0].rect[0]+buildingBars()[0].rect[2]/2,b.siteX(site.id));
+    assert.equal(monsterBars().length,0);
+    assert.ok(!labels.includes('공격 중'));
+    m.rival=b.residents[0].id;
+    draw();
+    assert.equal(buildingBars().length,0);
+    assert.equal(monsterBars().length,1);
+    const bar=painted.find(p=>p.color===(withAtlas?'#ed8b67':'#e88c77'));
+    assert.equal(bar.rect[2],config.monsterSize/2);
+    m.attacking=false; m.rival=null;
+    assert.ok(other.hp===other.maxHp);
+    draw();
+    assert.equal(buildingBars().length,0);
+    assert.equal(monsterBars().length,0);
+    site.work='upgrade';site.progress=0.5;
+    draw();
+    assert.equal(buildingBars().length,0);
+    assert.ok(painted.some(p=>p.color==='#ffcd71'));
+  });
+}
 
 test('DPI canvas, ground and feet align at the bottom edge', () => {
   const scene = setup();

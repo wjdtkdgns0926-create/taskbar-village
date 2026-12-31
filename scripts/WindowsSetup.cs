@@ -9,7 +9,6 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Glyph Invasion Windows Setup")]
 [assembly: AssemblyProduct("Glyph Invasion")]
-[assembly: AssemblyVersion("0.1.0.0")]
 
 internal static class Setup {
     const string Title = "활자침공 · Glyph Invasion";
@@ -97,7 +96,7 @@ internal static class Setup {
     static void RegisterUninstall() {
         using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RemoveKey)) {
             key.SetValue("DisplayName", Title);
-            key.SetValue("DisplayVersion", "0.1.0");
+            key.SetValue("DisplayVersion", Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
             key.SetValue("InstallLocation", Root);
             key.SetValue("DisplayIcon", Path.Combine(Root, "app", "GlyphInvasion.ico"));
             key.SetValue("UninstallString", Quote(Uninstaller));
@@ -110,7 +109,8 @@ internal static class Setup {
         if (upgrade && !Owned(Root)) throw new IOException("Installation directory already exists but is not owned by Glyph Invasion: " + Root);
         string description = upgrade ? "기존 게임을 업데이트합니다. 저장 데이터와 자동 실행 설정을 유지합니다.\nUpdate the existing game. Save data and startup settings are preserved."
             : "현재 Windows 계정에 활자침공을 설치합니다.\nInstall Glyph Invasion for the current Windows account.\n\nWindows 로그인 시 자동 실행됩니다. 트레이 메뉴에서 해제할 수 있습니다.\nRuns at Windows sign-in by default. You can disable it from the tray menu.";
-        if (MessageBox.Show(description + "\n\n" + Root, Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
+        string version = Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
+        if (MessageBox.Show(description + "\n\n" + Root, Title + " v" + version, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
         EnsureClosed();
         if (upgrade) CheckTree(Root);
         Directory.CreateDirectory(Parent);

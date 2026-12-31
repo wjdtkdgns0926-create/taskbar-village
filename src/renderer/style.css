@@ -7,4 +7,4 @@ html, body {
   pointer-events: none;
   user-select: none;
 }
-canvas { display: block; width: 100%; height: 100%; }
+canvas { display: block; width: 100%; height: 100%; opacity: 1; transition: opacity 180ms ease-out; }
