@@ -1,5 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {category,currentObservation,createWeather}=require('../src/local-weather');
 const {createLife}=require('../src/renderer/life');
 const data=code=>({current_condition:[{weatherCode:String(code)}]});
@@ -97,4 +98,31 @@ test('transient failures keep last known snow, retry quickly and refresh to actu
     assert.equal(seen.at(-1).state,'failed');
     assert.equal(seen.at(-1).sky,null);
   }finally{set(false);}
+});
+
+test('explicit real-time selection enables local weather without overriding a saved opt-out at startup',()=>{
+  const source=fs.readFileSync(path.join(__dirname,'../src/main.js'),'utf8');
+  const functions=source.slice(source.indexOf('function syncWeather()'),source.indexOf('function updateTray()'));
+  const world={realtime:true,localWeather:false,city:''},calls=[],saved=[];
+  const enableWeather=(on,city)=>calls.push([on,city]);
+  enableWeather.refresh=()=>calls.push('refresh');
+  const context=vm.createContext({world,enableWeather,sky:null,weatherInfo:'',weatherStatus:'off',
+    paused:false,hidden:false,locked:false,suspended:false,quitting:false,
+    path,app:{getPath:()=>'.'},publishWorld(){},updateTray(){},
+    require:()=>({writeFileSync:(_,contents)=>saved.push(JSON.parse(contents)),renameSync(){}})});
+  vm.runInContext(functions+';syncWeather();',context);
+  assert.deepEqual(calls.at(-1),[false,'']); // No unsolicited network request on launch.
+  vm.runInContext("setWorld('realtime',true)",context);
+  assert.deepEqual(calls.at(-1),[true,'']);
+  assert.equal(saved.at(-1).localWeather,true);
+  vm.runInContext("setWorld('city','Seoul')",context);
+  assert.deepEqual(calls.at(-1),[true,'Seoul']);
+  vm.runInContext("setWorld('realtime',true)",context);
+  assert.equal(calls.at(-1),'refresh');
+  vm.runInContext("setWorld('localWeather',false)",context);
+  assert.deepEqual(calls.at(-1),[false,'Seoul']);
+  vm.runInContext("setWorld('realtime',false);setWorld('realtime',true)",context);
+  assert.deepEqual(calls.at(-1),[true,'Seoul']);
+  vm.runInContext('locked=true;syncWeather()',context);
+  assert.deepEqual(calls.at(-1),[false,'Seoul']);
 });
